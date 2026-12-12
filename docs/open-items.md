@@ -14,7 +14,7 @@
 | Logical target ignores the window offset: tile 1's own frame-start clears (draws 527/528, offset 0) land on logical 0–672 instead of 608–1280, and tile 1 shares tile 0's overlap contents. No visible effect today (the scene covers it); a per-tile eDRAM model would fix it | Phase 2 | open | |
 | Draws (not clears) through another MSAA view of the same eDRAM row (surfaces 028200A0, 070201B8; colour-off point draws, VS 61722C) are drawn unscaled, logged once | Phase 2 | open | |
 | Depth resolves write the stencil byte as 0 | Phase 2 | open | |
-| Type-9 (LZX, XMemDecompress) archive decoder for host tools (shader prebuild, button prompts, `xui_mod.py`): clean-room decoder or libmspack (LGPL, owner approval) | Phase 2 | open, needed in Phase 3/4 | |
+| Type-9 (LZX, XMemDecompress) archive decoder for host tools (shader prebuild, button prompts, `xui_mod.py`): clean-room decoder or libmspack (LGPL, owner approval) | Phase 2 | closed (clean-room, owner's choice) | `runtime/kernel/lzx_decoder.*`, `ArchExtract` (phase3-playable.md, milestone 5) |
 | `XMsgInProcessCall(0xFA, 0x0007001B)` unhandled and `update:` device unmapped (non-fatal) | Phase 1 | open, Phase 3 stub audit | |
 | Default `graphics.ini` still writes child RT keys (`RtStaticCache` etc.) as on; parents are off, so no RT work runs. Tidy to off | Phase 2 | open | |
 | Multiplayer Menu panel shows a small noisy rectangle at its top left (render artefact; `build\p9\mp_sheet.png`) | Phase 3 | open | |

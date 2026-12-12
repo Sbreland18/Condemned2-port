@@ -1,5 +1,6 @@
 #include "game_archive.h"
 #include "log.h"
+#include "lzx_decoder.h"
 
 #include <zlib.h>
 
@@ -74,7 +75,8 @@ namespace GameArchive
                 e.offset = Be64(fi + 4);
                 e.stored = Be64(fi + 12);
                 e.size = Be64(fi + 20);
-                e.compressed = Be32(fi + 28) != 0;
+                e.compression = Be32(fi + 28);
+                e.compressed = e.compression != 0;
                 out.push_back(std::move(e));
             }
         }
@@ -85,7 +87,7 @@ namespace GameArchive
     {
         std::ifstream in(archive, std::ios::binary);
         std::vector<uint8_t> stored;
-        if (entry.stored > (256ull << 20) || entry.size > (256ull << 20) || !in || !ReadAt(in, entry.offset, size_t(entry.stored), stored))
+        if (entry.stored > (1ull << 30) || entry.size > (1ull << 30) || !in || !ReadAt(in, entry.offset, size_t(entry.stored), stored))
         {
             LOG_KERNEL(WARN, "Archive %s: %s could not be read", archive.string().c_str(), entry.path.c_str());
             return false;
@@ -94,6 +96,17 @@ namespace GameArchive
         {
             out = std::move(stored);
             return out.size() == entry.size;
+        }
+        if (entry.compression == 9)
+        {
+            std::string error;
+            if (!Lzx::DecompressMember(stored.data(), stored.size(), entry.size, out, error))
+            {
+                LOG_KERNEL(WARN, "Archive %s: %s could not be decompressed (LZX: %s)", archive.string().c_str(),
+                           entry.path.c_str(), error.c_str());
+                return false;
+            }
+            return true;
         }
         out.resize(size_t(entry.size));
         uLongf size = uLongf(out.size());

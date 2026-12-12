@@ -79,6 +79,7 @@ add_library(Condemned2Kernel STATIC
     kernel/game_pause.cpp
     kernel/photo_mode.cpp
     kernel/game_archive.cpp
+    kernel/lzx_decoder.cpp
     audio/xma_codec.cpp
     audio/ui_sound.cpp
     kernel/host_file.cpp
@@ -901,6 +902,25 @@ if(NOT WIN32)
     target_compile_options(AchievementsTest PRIVATE "${CONDEMNED2_HOST_COMPAT}")
 endif()
 add_test(NAME achievements COMMAND AchievementsTest)
+
+# arch_extract (tools/arch_extract.cpp): lists, extracts and verifies the title's .Arch02 members
+# (read-only; extract into build\, never into the repository).
+add_executable(ArchExtract tools/arch_extract.cpp kernel/game_archive.cpp kernel/lzx_decoder.cpp kernel/log.cpp)
+target_include_directories(ArchExtract PRIVATE kernel)
+target_link_libraries(ArchExtract PRIVATE Condemned2Zlib)
+if(NOT WIN32)
+    target_compile_options(ArchExtract PRIVATE "${CONDEMNED2_HOST_COMPAT}")
+endif()
+
+# The type-9 (XMemCompress LZX) decoder and the archive reader (kernel/lzx_decoder.h,
+# kernel/game_archive.h), on streams and an archive the test writes itself (no game data).
+add_executable(LzxDecoderTest kernel/lzx_decoder_test.cpp kernel/game_archive.cpp kernel/lzx_decoder.cpp kernel/log.cpp)
+target_include_directories(LzxDecoderTest PRIVATE kernel)
+target_link_libraries(LzxDecoderTest PRIVATE Condemned2Zlib)
+if(NOT WIN32)
+    target_compile_options(LzxDecoderTest PRIVATE "${CONDEMNED2_HOST_COMPAT}")
+endif()
+add_test(NAME lzx_decoder COMMAND LzxDecoderTest)
 
 # /mods/ loose files (kernel/vfs.h): <mods>\<archive path> wins over the disc; a made-up disc
 # and mods folder in a temporary directory (no game data needed).

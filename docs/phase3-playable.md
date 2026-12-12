@@ -155,3 +155,45 @@ folder. The engine opens loose movies itself as `d:\Game\<path>`, so the VFS als
 - Directory listings still show only the disc.
 - Files the game reads from inside a `.bndl` bundle are replaced only as a whole bundle.
 - No mod was built from archive content, because there is no `.Arch02` extractor yet.
+
+## Milestone 5: .Arch02 unpacker (clean-room LZX decoder)
+**What:**
+- `runtime/kernel/lzx_decoder.*` decodes the archives' type-9 members (XMemCompress LZX). It was written from
+  the published LZX format description, with no new dependency and no code from other decoders.
+- `GameArchive` (`game_archive.*`) now reads `.Arch02` members, so host tools can open the game's files.
+- `ArchExtract` (`runtime/tools/arch_extract.cpp`) runs `list`, `extract OUT_DIR` and `verify`, each with an
+  optional filter. It only reads; extract into `build\` and never commit the output.
+
+**How (the title's own code):**
+- The archives are `RATL` version 3, the same layout as *Condemned*'s. 2,344 of 2,346 members are type 9 and 2
+  are stored.
+- `sub_82214A00` creates the decompression context through `XMemCreateDecompressionContext` (`sub_82650C70`)
+  with NULL parameters. `sub_82654308` then sets the window to 0x20000 (`lis r11,2`, 128 KB) and the partition
+  to 0x80000.
+- `sub_82214CD8` reads a member as chunks.
+  - Each chunk starts with a big-endian u32 word, and its bytes are padded with 'X' to a multiple of 4.
+  - A word up to 0x10000 is one `XMemDecompress` call (`sub_82650BF8`) with 64 KB of output.
+  - A word of `0xF…` marks a stored chunk.
+- Inside one call, each LZX frame has the header `FF, BE16 output, BE16 compressed`, or just `BE16 compressed`
+  for a full 32 KB frame.
+- Measured on the game's data, where the published description leaves room:
+  - Every call is its own LZX stream (E8 bit, window, offsets and tree lengths start over).
+  - An uncompressed block is aligned with 1 to 16 bits, counted from where that frame's or block's words
+    start.
+  - No pad byte follows an odd-sized uncompressed block.
+
+**Verified** (RTX 5090 PC, the owner's dump):
+- `ArchExtract <archive> verify` decodes all 1,255 + 91 members of `Layer01/02.Arch02` (7.5 GB, about 40 s).
+- Byte for byte against the game's own decompressor: a temporary hook on `sub_82214CD8` (not committed)
+  dumped every chunk the game decompressed from boot to Rock Bottom. All 109 streams, 309 MB, are identical
+  to `ArchExtract`'s output.
+- `lzx_decoder` ctest, which needs no game data.
+  - The test writes its own streams with a minimal encoder: a verbatim block with trees sent through the
+    pretree, literals, an extra-bit match and a repeated offset, plus uncompressed blocks.
+  - It wraps them as archive members (chunk words, 'X' padding, a stored chunk) in a made-up `RATL` archive,
+    checks that bad input fails, and reads them back through `GameArchive`.
+- Builds: 0 warnings; ctest passes on both builds.
+
+**Limits:**
+- Aligned-offset blocks are covered only by the game-data checks, not by the ctest.
+- Members are held whole in memory (limit 1 GB; the largest is 297 MB).
