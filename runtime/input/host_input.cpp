@@ -233,13 +233,15 @@ void HostInput::HandleEvent(const SDL_Event& e)
             m_photo_pending.turn[0] += e.motion.xrel * scale;
             m_photo_pending.turn[1] += (m_bindings.invert_y ? e.motion.yrel : -e.motion.yrel) * scale;
         }
-        else if (m_captured && m_bindings.mouse_aim_direct)
+        else if (m_captured && m_bindings.mouse_aim_direct && (Kernel::DirectLookLive() || Port::MenuActive()))
         {
+            // Direct aim while the player's camera takes it (patches/mouse_aim.cpp); in menus
+            // the motion is gathered and dropped there, so the menus see no stick.
             std::lock_guard lock(m_mutex);
             m_look_dx += e.motion.xrel, m_look_dy += e.motion.yrel;
         }
-        else if (m_captured)
-            m_mouse_dx += e.motion.xrel, m_mouse_dy += e.motion.yrel;
+        else if (m_captured) // stick mode, or the game reads the right stick for something else
+            m_mouse_dx += e.motion.xrel, m_mouse_dy += e.motion.yrel; // (knobs, antennas: a prompt)
         return;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (Port::AchievementList::IsOpen() && (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1))

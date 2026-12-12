@@ -18,29 +18,35 @@ namespace
     constexpr const char* kMouseButtonNames[] = {"", "Mouse Left", "Mouse Middle", "Mouse Right", "Mouse X1", "Mouse X2"};
 
     // The default file, also the source of the defaults.
-    constexpr char kDefaultFile[] = R"(# Condemned keyboard and mouse bindings (user 0). Edit and restart the game; the mouse and
-# gamepad options below are also in Options > PC Settings > Controls & Audio.
+    constexpr char kDefaultFile[] = R"(# Condemned 2 keyboard and mouse bindings (user 0). Edit and restart the game.
 # Each line: Control = input[, input...]. Inputs are SDL key names (W, Space, Left Ctrl,
 # Left Shift, Return, Escape, Up, ...) or Mouse Left / Mouse Right / Mouse Middle / Mouse X1 /
 # Mouse X2. A control left empty is unbound. A gamepad works at the same time.
 
-# Gamepad buttons
-A = Space
-B = C
-X = E
-Y = R
-LB = Q
-RB = F
-LeftStickClick = Left Shift
-RightStickClick = V
-Start = Escape, Return
+# Gamepad buttons, with what each does in Condemned 2 (the game's manual)
+# A: action, answer prompts. B: flashlight. X: forensic tool (tap: last tool; hold, then pick
+# from the wheel with the left stick or the mouse). Y: health, ammo and stun-gun check.
+# LB: sprint. RB: throw. Left stick click: hook (then attack). Right stick click: kick.
+# Back: objectives. D-pad up: stun gun; D-pad down: holster.
+A = E, Return
+B = F
+X = R
+Y = H
+LB = Left Shift
+RB = G
+LeftStickClick = V
+RightStickClick = Q, Mouse Middle
+Start = Escape
 Back = Tab
-DpadUp = Up
-DpadDown = Down
-DpadLeft = Left
-DpadRight = Right
-LeftTrigger = Mouse Right
-RightTrigger = Mouse Left
+DpadUp = 1, Up
+DpadDown = 2, Down
+DpadLeft = 3, Left
+DpadRight = 4, Right
+# Fists: the left trigger throws the left fist (and holds the forensic zoom, and aims a gun),
+# the right trigger the right fist (and fires). Both triggers held together block, and grab a
+# dazed enemy: hold both mouse buttons, or Space, which holds both triggers.
+LeftTrigger = Mouse Left, Space
+RightTrigger = Mouse Right, Space
 
 # Left stick (Walk halves the deflection)
 MoveForward = W

@@ -7,6 +7,8 @@
 //          [--game-dir source/extracted] [--save-dir dir] [--mods-dir dir] [--watch hexaddr] [--dump [*]hexaddr[+off][:count]]...
 //          [--trace-call hexaddr]... [--trace-lr hexaddr]... [--trace-lr-unique] [--exit-after-swaps N] [--exit-on-open text]
 //          [--press BUTTON[+BUTTON]@seconds[:hold]]... (debug input script, kernel_input.cpp)
+//          [--mouse DX,DY@seconds[:over]]... (debug mouse motion in counts, kernel_input.cpp)
+//          [--record-input FILE] [--replay-input FILE] (user 0's pad and look turns, kernel_input.cpp)
 //          [--check-audio START:SECONDS[:WAV]] (measure the game's audio output, kernel_audio.cpp)
 //
 // Exit codes: 0 = guest main thread exited or a requested milestone (--exit-after-swaps,
@@ -196,6 +198,21 @@ int Runner::Load(int argc, char** argv, const char* runner_name, uint32_t defaul
         else if (strcmp(argv[i], "--press") == 0 && i + 1 < argc)
         {
             if (!Kernel::AddInputScriptPress(argv[++i]))
+                return 1;
+        }
+        else if (strcmp(argv[i], "--record-input") == 0 && i + 1 < argc)
+        {
+            if (!Kernel::SetInputRecording(argv[++i]))
+                return 1;
+        }
+        else if (strcmp(argv[i], "--replay-input") == 0 && i + 1 < argc)
+        {
+            if (!Kernel::SetInputReplay(argv[++i]))
+                return 1;
+        }
+        else if (strcmp(argv[i], "--mouse") == 0 && i + 1 < argc)
+        {
+            if (!Kernel::AddInputScriptMouse(argv[++i]))
                 return 1;
         }
         else if (strcmp(argv[i], "--trace") == 0)

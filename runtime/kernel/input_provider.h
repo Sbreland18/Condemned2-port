@@ -47,6 +47,13 @@ namespace Kernel
     // The installed provider's TakeLookDelta (false without a provider).
     bool TakeLookDelta(float& yaw_degrees, float& pitch_degrees);
 
+    // Direct aim's target (patches/mouse_aim.cpp): the player's look update notes each frame
+    // whether the camera is free to turn. DirectLookLive: it did within the last 0.25 s with the
+    // camera free. Otherwise (a prompt that turns knobs or antennas with the right stick, a
+    // locked view) the mouse drives the right stick instead.
+    void NoteDirectLook(bool camera_free);
+    bool DirectLookLive();
+
     // Install before the title starts; the provider must outlive the guest.
     void SetInputProvider(InputProvider* provider);
 }

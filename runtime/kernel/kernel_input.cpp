@@ -8,8 +8,22 @@
 // (u16), +4 XINPUT_GAMEPAD (12 bytes), +16 XINPUT_VIBRATION (two u16 motor speeds).
 //
 // Debug input script (--press, runner.cpp): timed button presses on user 0, so a debug run
-// can get past the front end before real input exists, and stick pushes (LSLEFT, RSRIGHT, ...:
-// the stick held fully that way), so a test can move or turn the camera. It is a debugging aid
+// can get past the front end before real input exists, stick pushes (LSLEFT, RSRIGHT, ...:
+// the stick held fully that way), so a test can move or turn the camera, and trigger pulls
+// (LT, RT: held fully, 255). Scripted mouse motion (--mouse DX,DY@s[:over_s], in mouse counts)
+// joins the direct-aim look delta (TakeLookDelta) as a mouse at sensitivity 1 would: 0.066
+// degrees a count, spread evenly over `over_s` seconds (all at once without it), so a test can
+// check the camera turns by a known angle.
+//
+// Input recording (--record-input FILE): a text file, one line per change of user 0's pad as the
+// title reads it (the provider's pad plus the script), and one per direct-aim look turn:
+//     P <seconds> <buttons hex> <left trigger> <right trigger> <LX> <LY> <RX> <RY>
+//     M <seconds> <yaw degrees> <pitch degrees>
+// Seconds count from process start; lines starting with # are comments. Flushed every line, so a
+// recording survives the game being closed. Replay (--replay-input FILE) reads the same format:
+// from each P line's time user 0's pad is that state (replacing the provider's and the script's;
+// before the first line they apply as usual), and each M line's turn joins the look delta at its
+// time. It is a debugging aid
 // only: it is off unless given on the command line, and every scripted press is logged.
 //
 // XamInputGetState(user_index, flags, XINPUT_STATE* state) -> Win32 error code. XINPUT_STATE
@@ -32,10 +46,15 @@
 
 #include <ppc_context.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <sstream>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -86,10 +105,19 @@ namespace
         {"RSLEFT", 2, -32767}, {"RSRIGHT", 2, 32767}, {"RSDOWN", 3, -32767}, {"RSUP", 3, 32767},
     };
 
+    // Trigger pulls: XINPUT_GAMEPAD's bLeftTrigger / bRightTrigger held fully.
+    struct TriggerName
+    {
+        const char* name;
+        int trigger; // 0 left, 1 right
+    };
+    constexpr TriggerName kTriggers[] = {{"LT", 0}, {"RT", 1}};
+
     struct Press
     {
         std::string spec;
         uint16_t buttons = 0;
+        bool trigger_set[2] = {};
         int16_t axes[4] = {};
         bool axis_set[4] = {};
         double start_s = 0, end_s = 0;
@@ -97,8 +125,38 @@ namespace
         uint16_t keys_down = 0, keys_up = 0; // buttons already reported as keystrokes
     };
 
+    // Scripted mouse motion (--mouse).
+    struct MouseMove
+    {
+        std::string spec;
+        float dx = 0, dy = 0;          // counts; dy > 0 moves the mouse down (SDL's yrel)
+        double start_s = 0, end_s = 0; // end_s == start_s: all at once
+        double done = 0;               // fraction already handed out
+    };
+    constexpr float kScriptDegreesPerCount = 0.066f; // as runtime/input's direct aim at sensitivity 1
+
     std::mutex g_mutex;
     std::vector<Press> g_script;
+    std::vector<MouseMove> g_mouse_script;
+
+    // Recording and replay (--record-input / --replay-input), under g_mutex.
+    std::ofstream g_record;
+    bool g_record_pad_valid = false;
+    Kernel::PadState g_record_pad;
+    struct ReplayPad
+    {
+        double t;
+        Kernel::PadState pad;
+    };
+    struct ReplayTurn
+    {
+        double t;
+        float yaw, pitch;
+    };
+    std::vector<ReplayPad> g_replay_pads;   // by time
+    std::vector<ReplayTurn> g_replay_turns; // by time
+    size_t g_replay_turn_next = 0;
+    bool g_replay = false;
     const auto g_start = std::chrono::steady_clock::now();
     uint32_t g_packet = 0;
     uint16_t g_last_buttons = 0;
@@ -127,6 +185,10 @@ namespace
                     for (int a = 0; a < 4; a++)
                         if (p.axis_set[a])
                             *thumbs[a] = p.axes[a];
+                    if (p.trigger_set[0])
+                        pad->left_trigger = 255;
+                    if (p.trigger_set[1])
+                        pad->right_trigger = 255;
                 }
                 if (!p.logged_down)
                 {
@@ -148,6 +210,114 @@ namespace Kernel
 {
     // "BUTTON[+BUTTON...]@seconds[:hold_seconds]", e.g. START@12, A@15.5:0.3, DOWN+A@20.
     // Seconds count from process start. Returns false (logged) for a malformed spec.
+    bool SetInputRecording(const char* path)
+    {
+        std::lock_guard lock(g_mutex);
+        g_record.open(path, std::ios::out | std::ios::trunc);
+        if (!g_record)
+        {
+            LOG_KERNEL(ERROR, "--record-input %s: cannot write the file", path);
+            return false;
+        }
+        g_record << "# Condemned2 input recording: user 0's pad (P) and direct-aim look turns (M)\n"
+                    "# P seconds buttons_hex left_trigger right_trigger LX LY RX RY\n"
+                    "# M seconds yaw_degrees pitch_degrees\n";
+        g_record.flush();
+        LOG_KERNEL(INFO, "Input recording to %s", path);
+        return true;
+    }
+
+    bool SetInputReplay(const char* path)
+    {
+        std::ifstream in(path);
+        if (!in)
+        {
+            LOG_KERNEL(ERROR, "--replay-input %s: cannot read the file", path);
+            return false;
+        }
+        std::vector<ReplayPad> pads;
+        std::vector<ReplayTurn> turns;
+        std::string line;
+        for (int number = 1; std::getline(in, line); number++)
+        {
+            if (line.empty() || line[0] == '#')
+                continue;
+            std::istringstream ls(line);
+            char kind = 0;
+            double t = 0;
+            ls >> kind >> t;
+            if (kind == 'P')
+            {
+                ReplayPad r{t, {}};
+                unsigned buttons = 0, lt = 0, rt = 0;
+                int lx = 0, ly = 0, rx = 0, ry = 0;
+                ls >> std::hex >> buttons >> std::dec >> lt >> rt >> lx >> ly >> rx >> ry;
+                if (!ls)
+                {
+                    LOG_KERNEL(ERROR, "--replay-input %s:%d: malformed P line", path, number);
+                    return false;
+                }
+                r.pad.buttons = uint16_t(buttons);
+                r.pad.left_trigger = uint8_t(lt), r.pad.right_trigger = uint8_t(rt);
+                r.pad.thumb_lx = int16_t(lx), r.pad.thumb_ly = int16_t(ly), r.pad.thumb_rx = int16_t(rx), r.pad.thumb_ry = int16_t(ry);
+                pads.push_back(r);
+            }
+            else if (kind == 'M')
+            {
+                ReplayTurn r{t, 0, 0};
+                ls >> r.yaw >> r.pitch;
+                if (!ls)
+                {
+                    LOG_KERNEL(ERROR, "--replay-input %s:%d: malformed M line", path, number);
+                    return false;
+                }
+                turns.push_back(r);
+            }
+            else
+            {
+                LOG_KERNEL(ERROR, "--replay-input %s:%d: expected a P or M line", path, number);
+                return false;
+            }
+        }
+        std::stable_sort(pads.begin(), pads.end(), [](const ReplayPad& a, const ReplayPad& b) { return a.t < b.t; });
+        std::stable_sort(turns.begin(), turns.end(), [](const ReplayTurn& a, const ReplayTurn& b) { return a.t < b.t; });
+        LOG_KERNEL(INFO, "Input replay from %s: %zu pad states, %zu look turns (debug aid, user 0)", path, pads.size(), turns.size());
+        std::lock_guard lock(g_mutex);
+        g_replay_pads = std::move(pads);
+        g_replay_turns = std::move(turns);
+        g_replay_turn_next = 0;
+        g_replay = true;
+        return true;
+    }
+
+    bool AddInputScriptMouse(const char* spec)
+    {
+        MouseMove m;
+        m.spec = spec;
+        char* end = nullptr;
+        m.dx = strtof(spec, &end);
+        if (end == spec || *end != ',')
+        {
+            LOG_KERNEL(ERROR, "--mouse %s: expected DX,DY@seconds[:over]", spec);
+            return false;
+        }
+        const char* p = end + 1;
+        m.dy = strtof(p, &end);
+        if (end == p || *end != '@')
+        {
+            LOG_KERNEL(ERROR, "--mouse %s: expected DX,DY@seconds[:over]", spec);
+            return false;
+        }
+        p = end + 1;
+        m.start_s = strtod(p, &end);
+        const double over = *end == ':' ? strtod(end + 1, nullptr) : 0;
+        m.end_s = m.start_s + (over > 0 ? over : 0);
+        LOG_KERNEL(INFO, "INPUT SCRIPT: mouse %+.0f,%+.0f counts from %.2f s to %.2f s (debug aid)", m.dx, m.dy, m.start_s, m.end_s);
+        std::lock_guard lock(g_mutex);
+        g_mouse_script.push_back(m);
+        return true;
+    }
+
     bool AddInputScriptPress(const char* spec)
     {
         Press p;
@@ -171,6 +341,9 @@ namespace Kernel
             for (const auto& s : kSticks)
                 if (_stricmp(name.c_str(), s.name) == 0)
                     p.axes[s.axis] = s.value, p.axis_set[s.axis] = true, found = true;
+            for (const auto& t : kTriggers)
+                if (_stricmp(name.c_str(), t.name) == 0)
+                    p.trigger_set[t.trigger] = true, found = true;
             if (!found)
             {
                 LOG_KERNEL(ERROR, "--press %s: unknown button \"%s\"", spec, name.c_str());
@@ -200,7 +373,56 @@ void Kernel::SetInputProvider(InputProvider* provider)
 bool Kernel::TakeLookDelta(float& yaw_degrees, float& pitch_degrees)
 {
     InputProvider* provider = g_provider.load();
-    return provider != nullptr && provider->TakeLookDelta(yaw_degrees, pitch_degrees);
+    bool direct = provider != nullptr && provider->TakeLookDelta(yaw_degrees, pitch_degrees);
+    if (!direct)
+        yaw_degrees = pitch_degrees = 0;
+    std::lock_guard lock(g_mutex);
+    const double now = Seconds();
+    for (MouseMove& m : g_mouse_script)
+    {
+        if (now < m.start_s || m.done >= 1)
+            continue;
+        const double reached = m.end_s > m.start_s ? std::min(1.0, (now - m.start_s) / (m.end_s - m.start_s)) : 1.0;
+        const double part = reached - m.done;
+        if (m.done == 0)
+            LOG_KERNEL(INFO, "INPUT SCRIPT: mouse %s starts at %.2f s", m.spec.c_str(), now);
+        m.done = reached;
+        yaw_degrees += float(m.dx * part) * kScriptDegreesPerCount;
+        pitch_degrees -= float(m.dy * part) * kScriptDegreesPerCount; // mouse up (dy < 0) looks up
+        direct = true;
+    }
+    while (g_replay_turn_next < g_replay_turns.size() && g_replay_turns[g_replay_turn_next].t <= now)
+    {
+        yaw_degrees += g_replay_turns[g_replay_turn_next].yaw;
+        pitch_degrees += g_replay_turns[g_replay_turn_next].pitch;
+        g_replay_turn_next++;
+        direct = true;
+    }
+    if (g_record.is_open() && (yaw_degrees != 0 || pitch_degrees != 0))
+    {
+        char text[96];
+        snprintf(text, sizeof(text), "M %.4f %.4f %.4f\n", now, yaw_degrees, pitch_degrees);
+        g_record << text;
+        g_record.flush();
+    }
+    return direct;
+}
+
+namespace
+{
+    std::atomic<int64_t> g_direct_look_ns{0}; // steady_clock time of the last free-camera look update
+}
+
+void Kernel::NoteDirectLook(bool camera_free)
+{
+    g_direct_look_ns = camera_free ? std::chrono::steady_clock::now().time_since_epoch().count() : 0;
+}
+
+bool Kernel::DirectLookLive()
+{
+    const int64_t t = g_direct_look_ns.load();
+    return t != 0 && std::chrono::steady_clock::now().time_since_epoch().count() - t <
+                         std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(250)).count();
 }
 
 namespace
@@ -213,8 +435,30 @@ namespace
         Kernel::InputProvider* provider = g_provider.load();
         if (provider != nullptr && !provider->GetPad(user, pad))
             return false;
-        if (user == 0)
-            pad.buttons |= ScriptedButtons(&pad);
+        if (user != 0)
+            return true;
+        pad.buttons |= ScriptedButtons(&pad);
+        std::lock_guard lock(g_mutex);
+        const double now = Seconds();
+        if (g_replay)
+        {
+            // The last recorded state at or before now; before the first, the pad as it is (the
+            // provider and --press), so a recording can start part-way through a run.
+            auto it = std::upper_bound(g_replay_pads.begin(), g_replay_pads.end(), now,
+                                       [](double t, const ReplayPad& r) { return t < r.t; });
+            if (it != g_replay_pads.begin())
+                pad = std::prev(it)->pad;
+        }
+        if (g_record.is_open() && (!g_record_pad_valid || !(pad == g_record_pad)))
+        {
+            g_record_pad_valid = true;
+            g_record_pad = pad;
+            char text[128];
+            snprintf(text, sizeof(text), "P %.4f %04X %u %u %d %d %d %d\n", now, pad.buttons, pad.left_trigger, pad.right_trigger,
+                     pad.thumb_lx, pad.thumb_ly, pad.thumb_rx, pad.thumb_ry);
+            g_record << text;
+            g_record.flush();
+        }
         return true;
     }
 

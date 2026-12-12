@@ -79,4 +79,12 @@ namespace Kernel
 
     // Debug input script (runner flag --press, kernel_input.cpp): "BUTTON[+BUTTON]@s[:hold_s]".
     bool AddInputScriptPress(const char* spec);
+    // Debug mouse motion (runner flag --mouse, kernel_input.cpp): "DX,DY@s[:over_s]" in mouse
+    // counts, added to the direct-aim look delta (TakeLookDelta) as a mouse at sensitivity 1.
+    bool AddInputScriptMouse(const char* spec);
+    // Input recording (runner flag --record-input FILE): user 0's pad as the title reads it,
+    // one line per change, and the direct-aim look turns. Replay (--replay-input FILE) feeds a
+    // recording back as user 0's pad and look turns. Both false (logged) if the file fails.
+    bool SetInputRecording(const char* path);
+    bool SetInputReplay(const char* path);
 }

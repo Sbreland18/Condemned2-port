@@ -11,7 +11,7 @@ D3D12, menu path to Rock Bottom and about 5 minutes of scripted play (`build\p7\
   decoder through its registers (milestone 1).
 - The main-menu cursor seemed not to move with scripted D-pad or stick input: a timing error in the
   probe, see milestone 2.
-- **Mouse look has no hook** (`MouseAim = direct` feeds `Kernel::TakeLookDelta`, which nothing reads).
+- Mouse look had no hook: milestone 3 adds it.
 - Movies are Bink (`BIKi` in `d:\Game\interface\menu\movies\*.vid`), decoded by the title's own code.
 - Archive member lookup (candidate for the `/mods/` hook): `sub_82200498(archive, path)`, a case-insensitive
   binary search of 40-byte entries per directory, used by `sub_82200790` (open), `sub_822007E8` (exists) and
@@ -87,3 +87,42 @@ crosses a threshold, with auto-repeat in `sub_82367FD8`), which `sub_82366A30` m
 
 **Limits:** the Multiplayer Menu shows a small noisy rectangle at the top left of its panel (a render
 artefact, logged in `open-items.md`).
+
+## Milestone 3: mouse aim and keyboard/mouse bindings
+**What:** the mouse turns the view directly (a fixed angle per count, no dead zone, no acceleration), and the
+default keyboard/mouse bindings follow the game's Xbox 360 manual (the list Spencer sent).
+
+**How:** `patches/mouse_aim.cpp` (its header quotes the instructions). The right stick's reads were traced at run
+time to the bind manager's command getter (`sub_821B6310`, CLTInput vtable +84, through `sub_8234C4E0`): the
+player look update `sub_8230F048` sums the PC mouse path (`sub_82307620`, commands 12/11, never reached on this
+build), the right stick (`sub_8230AC70`, commands 23 yaw / 22 pitch) and other turns, scales the sum by the
+game's state (zoom, injury) and hands it to the camera (`sub_82310158` -> `sub_8233E9A8`, a quaternion at camera
++312) unless `sub_82305CD8` reports the view locked. The hook adds the mouse turn (radians) to the stick's output,
+so the game's slowdowns, axis locks and pitch limits apply. Motion gathered while the look update is not running
+(menus, pause, cutscenes, over 0.25 s) is dropped. While the view is locked or the look update stops, the host
+input sends the mouse to the right stick instead (`Kernel::DirectLookLive`), for prompts that read the stick
+(TV antennas, knobs).
+
+Debug aids added: `--press` names `LT` and `RT`; `--mouse DX,DY@s[:over]` (mouse counts at sensitivity 1);
+`--record-input FILE` / `--replay-input FILE` (user 0's pad per change and the look turns, as text).
+
+Default bindings (`bindings.ini`; one line per control): WASD move, mouse look, Left Ctrl walk; left / right mouse
+= LT / RT (left / right fist, gun aim / fire); both mouse buttons or Space = both triggers (block, grab);
+E or Enter = A; F = B (flashlight); R = X (forensic tool); H = Y; Left Shift = LB (sprint); G = RB (throw);
+V = left stick click (hook); Q or middle mouse = right stick click (kick); Tab = Back; Escape = Start;
+1-4 and the arrows = D-pad.
+
+**Verified** (RTX 5090, D3D12, Rock Bottom):
+- `--mouse 500,0@190`: "Mouse aim: first direct turn (yaw 33.000 ...)"; the camera quaternion turned 32.96°
+  (500 x 0.066° = 33°); the same 500 counts spread over 2 s turned 33.0° (frame-rate independent); mouse right
+  turns the same way as the right stick; 3000 counts up stopped at the game's 70° pitch limit, 1500 down then
+  moved 99° to −29°; motion during a tutorial pop-up was dropped.
+- Captures: RT throws the right fist, LT the left.
+- Spencer's 8-minute recorded session (controller, build\play): answer with A, fights, LT+RT blocks
+  (0.5–1.2 s holds), RT/LT strings, the One-Two and Parry Counter combos, the 2x4 pickup, three TV-antenna
+  scenes ("Adjust: right stick, Release: RT"); 0 stubs, no new warnings.
+- Builds: 0 warnings (main and host-only); ctest main and host pass.
+
+**Limits (open items):** not verified with a mouse: the right-stick fallback in the antenna prompts, chain
+attacks (double pull), the forensic-tool wheel, and block by both mouse buttons; replays of a recording are
+open-loop (they drift after load-time differences).
