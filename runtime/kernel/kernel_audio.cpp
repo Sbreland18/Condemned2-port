@@ -26,14 +26,20 @@
 #include "imports.h"
 #include "kernel_objects.h"
 #include "log.h"
+#include "process_exit.h"
 
 #include <ppc_context.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -156,8 +162,122 @@ namespace
     }
 }
 
+namespace
+{
+    // --check-audio: the render-driver output over a window of process time (debug aid, and
+    // the level_audio_plays test). A frame is "heard" when its peak is above -60 dBFS.
+    struct AudioCheck
+    {
+        double start_s = 0, end_s = 0;
+        std::string wav_path;
+        std::ofstream wav;
+        uint64_t frames = 0, heard_frames = 0, samples = 0;
+        double sum_squares = 0, peak = 0;
+        bool done = false;
+    };
+    std::mutex g_check_mutex;
+    std::unique_ptr<AudioCheck> g_check;
+    const auto g_process_start = std::chrono::steady_clock::now();
+
+    constexpr double kHeardPeak = 0.001;       // -60 dBFS
+    constexpr double kMinHeardFraction = 0.25; // of the window's frames
+    constexpr double kMinRmsDb = -50.0;
+
+    void WriteWavHeader(std::ofstream& f, uint64_t samples)
+    {
+        const uint32_t channels = Kernel::kAudioFrameChannels, rate = Kernel::kAudioSampleRate, bytes = 4;
+        const uint32_t data = uint32_t(samples * channels * bytes);
+        auto u32 = [&f](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&f](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.seekp(0);
+        f.write("RIFF", 4), u32(36 + data), f.write("WAVEfmt ", 8), u32(16), u16(3 /* IEEE float */),
+            u16(uint16_t(channels)), u32(rate), u32(rate * channels * bytes), u16(uint16_t(channels * bytes)),
+            u16(uint16_t(bytes * 8)), f.write("data", 4), u32(data);
+    }
+
+    void AudioCheckFrame(const float* frame)
+    {
+        std::lock_guard lock(g_check_mutex);
+        AudioCheck* c = g_check.get();
+        if (c == nullptr || c->done)
+            return;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_process_start).count();
+        if (now < c->start_s)
+            return;
+        if (now < c->end_s)
+        {
+            if (c->frames == 0)
+            {
+                LOG_AUDIO(INFO, "Audio check: measuring from %.1f s", now);
+                if (!c->wav_path.empty())
+                {
+                    c->wav.open(c->wav_path, std::ios::binary);
+                    if (c->wav)
+                        WriteWavHeader(c->wav, 0);
+                }
+            }
+            double frame_peak = 0;
+            for (uint32_t i = 0; i < Kernel::kAudioFrameChannels * Kernel::kAudioFrameSamples; ++i)
+            {
+                const double v = frame[i];
+                c->sum_squares += v * v;
+                frame_peak = std::max(frame_peak, std::fabs(v));
+            }
+            c->peak = std::max(c->peak, frame_peak);
+            c->frames++;
+            c->heard_frames += frame_peak > kHeardPeak ? 1 : 0;
+            c->samples += Kernel::kAudioFrameSamples;
+            if (c->wav.is_open())
+                c->wav.write(reinterpret_cast<const char*>(frame),
+                             sizeof(float) * Kernel::kAudioFrameChannels * Kernel::kAudioFrameSamples);
+            return;
+        }
+        c->done = true;
+        if (c->wav.is_open())
+        {
+            WriteWavHeader(c->wav, c->samples);
+            c->wav.close();
+        }
+        const double values = double(c->samples) * Kernel::kAudioFrameChannels;
+        const double rms = values > 0 ? std::sqrt(c->sum_squares / values) : 0.0;
+        const double rms_db = rms > 0 ? 20.0 * std::log10(rms) : -200.0;
+        const double heard = c->frames > 0 ? double(c->heard_frames) / double(c->frames) : 0.0;
+        const bool pass = heard >= kMinHeardFraction && rms_db >= kMinRmsDb;
+        LOG_AUDIO(INFO, "Audio check: %llu frames (%.1f s), RMS %.1f dBFS (need %.0f), peak %.3f, %.1f%% of frames heard "
+                  "(need %.0f%%)%s%s: %s", static_cast<unsigned long long>(c->frames),
+                  double(c->samples) / Kernel::kAudioSampleRate, rms_db, kMinRmsDb, c->peak, heard * 100.0,
+                  kMinHeardFraction * 100.0, c->wav_path.empty() ? "" : "; written to ", c->wav_path.c_str(),
+                  pass ? "pass" : "FAIL");
+        Kernel::EndProcess(pass ? 0 : 7);
+    }
+}
+
 namespace Kernel
 {
+    bool SetAudioCheck(const char* spec)
+    {
+        auto check = std::make_unique<AudioCheck>();
+        char* end = nullptr;
+        check->start_s = strtod(spec, &end);
+        if (end == spec || *end != ':')
+        {
+            LOG_AUDIO(ERROR, "--check-audio %s: expected START:SECONDS[:WAV]", spec);
+            return false;
+        }
+        const char* seconds = end + 1;
+        check->end_s = check->start_s + strtod(seconds, &end);
+        if (end == seconds || check->end_s <= check->start_s)
+        {
+            LOG_AUDIO(ERROR, "--check-audio %s: expected START:SECONDS[:WAV]", spec);
+            return false;
+        }
+        if (*end == ':')
+            check->wav_path = end + 1;
+        std::lock_guard lock(g_check_mutex);
+        g_check = std::move(check);
+        return true;
+    }
+
     void SetAudioSink(AudioSink* sink)
     {
         g_sink.store(sink);
@@ -244,11 +364,15 @@ PPC_FUNC(__imp__XAudioSubmitRenderDriverFrame)
         if (client->heard)
             LOG_AUDIO(INFO, "Render-driver frame #%llu is the first that is not silent", static_cast<unsigned long long>(frame_number));
     }
-    if (Kernel::AudioSink* sink = g_sink.load())
+    Kernel::AudioSink* sink = g_sink.load();
+    if (sink != nullptr || g_check)
     {
         std::array<float, Kernel::kAudioFrameChannels * Kernel::kAudioFrameSamples> frame;
         Deinterleave(base + samples, frame.data());
-        sink->Submit(frame.data());
+        if (g_check)
+            AudioCheckFrame(frame.data());
+        if (sink != nullptr)
+            sink->Submit(frame.data());
     }
     ctx.r3.u64 = STATUS_SUCCESS;
 }

@@ -14,6 +14,13 @@
 // - XMAEnableContext kicks the context; XMADisableContext(context, wait) stops it and waits
 //   for a decode in progress (XMABlockWhileInUse waits only).
 // - The other imports get or set single fields.
+// - Titles built with the XAudio2-era XDK (Condemned 2) import only XMACreateContext /
+//   XMAReleaseContext and drive the decoder through its registers instead (Xenia
+//   xma_decoder.cc, xma_register_table.inc): word registers at 0x7FEA0000 + 4 * index, read
+//   and written byte-reversed (lwbrx / stwbrx). 0x600 holds the context array's physical
+//   address; 0x650-0x659 kick (enable), 0x690-0x699 lock (disable) and 0x6A0-0x6A9 clear
+//   contexts, bit b of register base + n standing for context 32 * n + b. The writes reach
+//   this file through Kernel::XmaRegisterWrite (patches/xma_apu.cpp says how they are caught).
 // Decoding runs on one host worker thread, as in Xenia, over every enabled context.
 // Frames are split out of the packets here (15-bit length, "more frames" trailing bit,
 // frames and their length headers may span packets and input buffers) and decoded one at a
@@ -23,6 +30,7 @@
 #include "guest_memory.h"
 #include "imports.h"
 #include "log.h"
+#include "xma_apu.h"
 #include "xma_codec.h"
 
 #include <ppc_context.h>
@@ -56,7 +64,7 @@ namespace
     struct Field { uint32_t dword, shift, bits; };
     constexpr Field kIb0PacketCount{0, 0, 12}, kLoopCount{0, 12, 8}, kIb0Valid{0, 20, 1}, kIb1Valid{0, 21, 1},
         kOutBlockCount{0, 22, 5}, kOutWriteOffset{0, 27, 5};
-    constexpr Field kIb1PacketCount{1, 0, 12}, kLoopSubframeEnd{1, 12, 2}, kLoopSubframeSkip{1, 17, 3},
+    constexpr Field kIb1PacketCount{1, 0, 12}, kLoopSubframeEnd{1, 14, 3}, kLoopSubframeSkip{1, 17, 3},
         kSubframeDecodeCount{1, 20, 4}, kOutPadding{1, 24, 3}, kSampleRate{1, 27, 2}, kIsStereo{1, 29, 1},
         kOutValid{1, 31, 1};
     constexpr Field kReadOffset{2, 0, 26}, kErrorStatus{2, 26, 5};
@@ -67,7 +75,7 @@ namespace
 
     struct ContextData
     {
-        uint32_t d[16];
+        uint32_t d[16]; // XMA_CONTEXT_DATA's 16 dwords, host order (guest memory is big-endian)
         uint32_t Get(Field f) const { return (d[f.dword] >> f.shift) & ((1u << f.bits) - 1); }
         void Set(Field f, uint32_t v)
         {
@@ -89,6 +97,8 @@ namespace
         uint64_t frames = 0;
         bool logged_oversize = false, logged_first = false, logged_error = false;
     };
+
+    static_assert(sizeof(ContextData) == kContextSize, "XMA_CONTEXT_DATA is 64 bytes (Xenia xma_context.h)");
 
     std::mutex g_mutex; // all context state; held by the worker for a whole Work() pass
     std::condition_variable g_wake;
@@ -449,6 +459,50 @@ namespace
         g_wake.notify_one();
     }
 
+    constexpr uint32_t kApuRegisterBase = 0x7FEA0000; // Xenia XmaDecoder::Setup, AddVirtualMappedRange
+    constexpr uint32_t kRegContextArrayAddress = 0x600, kRegContext0Kick = 0x650, kRegContext0Lock = 0x690,
+                       kRegContext0Clear = 0x6A0, kRegGroupCount = 10; // xma_register_table.inc
+
+    // The 320 contexts (Xenia: SystemHeapAlloc(kContextCount * 64, 256, physical)), and the
+    // ContextArrayAddress register the title reads them back from (physical, as Xenia).
+    // Under g_mutex.
+    void EnsureContextArray()
+    {
+        if (g_context_base != 0)
+            return;
+        g_context_base = GuestMemory::PhysicalAlloc(0xA0000000, 0x10000, 0x10000, 0, GuestMemory::kPhysicalSize - 1);
+        if (g_context_base == 0)
+        {
+            LOG_AUDIO(ERROR, "XMA: no physical memory for the %u contexts", kContextCount);
+            return;
+        }
+        std::thread(WorkerMain).detach(); // runs for the life of the process
+        // Registers are read with lwbrx: the guest word holds the value byte-reversed, i.e. in
+        // host (little-endian) order.
+        *GuestMemory::GuestToHost<uint32_t>(kApuRegisterBase + kRegContextArrayAddress * 4) =
+            GuestMemory::GuestToPhysical(g_context_base);
+        LOG_AUDIO(INFO, "XMA: %u contexts at %08X (physical %08X, in register 0x%03X)", kContextCount, g_context_base,
+                  GuestMemory::GuestToPhysical(g_context_base), kRegContextArrayAddress);
+    }
+
+    void LogContextOnce(uint32_t index, const ContextData& c)
+    {
+        static bool logged = false;
+        if (logged)
+            return;
+        logged = true;
+        LOG_AUDIO(INFO, "XMA context %u at kick: %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X "
+                  "%08X %08X", index, c.d[0], c.d[1], c.d[2], c.d[3], c.d[4], c.d[5], c.d[6], c.d[7], c.d[8], c.d[9],
+                  c.d[10], c.d[11], c.d[12], c.d[13], c.d[14], c.d[15]);
+        LOG_AUDIO(INFO, "XMA context %u fields: ib0 %08X x%u valid %u, ib1 %08X x%u valid %u, read offset %u bits, out %08X "
+                  "x%u blocks (write %u, read %u, valid %u), %u Hz %s, subframes %u, loop %u-%u x%u",
+                  index, c.d[kIb0Ptr], c.Get(kIb0PacketCount), c.Get(kIb0Valid), c.d[kIb1Ptr], c.Get(kIb1PacketCount),
+                  c.Get(kIb1Valid), c.Get(kReadOffset), c.d[kOutPtr], c.Get(kOutBlockCount), c.Get(kOutWriteOffset),
+                  c.Get(kOutReadOffset), c.Get(kOutValid), kSampleRates[c.Get(kSampleRate)],
+                  c.Get(kIsStereo) ? "stereo" : "mono", c.Get(kSubframeDecodeCount), c.Get(kLoopStart),
+                  c.Get(kLoopEnd), c.Get(kLoopCount));
+    }
+
     // Field access under the lock for the simple getters/setters.
     template <typename Fn>
     uint32_t WithContext(const char* api, PPCContext& ctx, Fn&& fn)
@@ -468,20 +522,83 @@ namespace
     }
 }
 
+uint32_t Kernel::XmaContextArrayPhysical()
+{
+    std::lock_guard lock(g_mutex);
+    EnsureContextArray();
+    return g_context_base != 0 ? GuestMemory::GuestToPhysical(g_context_base) : 0;
+}
+
+uint32_t Kernel::XmaRegisterAddress(uint32_t reg)
+{
+    return kApuRegisterBase + reg * 4;
+}
+
+// A write of `mask` to a kick, lock or clear register (Xenia XmaDecoder::WriteRegister): bit b
+// of register group n is context 32 * n + b. Kick enables the context and wakes the worker
+// (XmaContext::Enable), lock disables it (Disable; the worker holds g_mutex for a whole pass,
+// so a decode in progress has ended when this returns), clear resets its buffers and offsets
+// (Clear).
+void Kernel::XmaRegisterWrite(uint32_t reg, uint32_t mask)
+{
+    enum class Op { Kick, Lock, Clear } op;
+    uint32_t group;
+    if (reg >= kRegContext0Kick && reg < kRegContext0Kick + kRegGroupCount)
+        op = Op::Kick, group = reg - kRegContext0Kick;
+    else if (reg >= kRegContext0Lock && reg < kRegContext0Lock + kRegGroupCount)
+        op = Op::Lock, group = reg - kRegContext0Lock;
+    else if (reg >= kRegContext0Clear && reg < kRegContext0Clear + kRegGroupCount)
+        op = Op::Clear, group = reg - kRegContext0Clear;
+    else
+    {
+        LOG_AUDIO(WARN, "XMA: write %08X to register 0x%03X is not handled", mask, reg);
+        return;
+    }
+    std::lock_guard lock(g_mutex);
+    for (uint32_t bit = 0; mask != 0 && bit < 32; ++bit, mask >>= 1)
+    {
+        if ((mask & 1) == 0)
+            continue;
+        const uint32_t index = group * 32 + bit;
+        if (g_context_base == 0 || !g_contexts[index] || !g_contexts[index]->allocated)
+        {
+            LOG_AUDIO(WARN, "XMA: register 0x%03X names context %u, which is not allocated", reg, index);
+            continue;
+        }
+        HostContext& h = *g_contexts[index];
+        const uint32_t addr = g_context_base + index * kContextSize;
+        switch (op)
+        {
+        case Op::Kick:
+            LogContextOnce(index, Load(addr));
+            h.enabled = true;
+            Kick();
+            break;
+        case Op::Lock:
+            h.enabled = false;
+            break;
+        case Op::Clear:
+        {
+            ContextData c = Load(addr);
+            ClearContext(c);
+            Store(addr, c);
+            h.pending_count = 0;
+            h.skip_subframes = 0;
+            h.last_read_offset = c.Get(kReadOffset);
+            h.decoder.Reset();
+            break;
+        }
+        }
+    }
+}
+
 PPC_FUNC(__imp__XMACreateContext)
 {
     (void)base;
     IMPORT_ENTER(XMACreateContext);
     const uint32_t out = ctx.r3.u32;
     std::lock_guard lock(g_mutex);
-    if (g_context_base == 0)
-    {
-        // Xenia: SystemHeapAlloc(kContextCount * 64, 256, physical).
-        g_context_base = GuestMemory::PhysicalAlloc(0xA0000000, 0x10000, 0x10000, 0, GuestMemory::kPhysicalSize - 1);
-        if (g_context_base != 0)
-            std::thread(WorkerMain).detach(); // runs for the life of the process
-        LOG_AUDIO(INFO, "XMA: %u contexts at %08X", kContextCount, g_context_base);
-    }
+    EnsureContextArray();
     uint32_t index = 0;
     while (g_context_base != 0 && index < kContextCount && g_contexts[index] && g_contexts[index]->allocated)
         ++index;

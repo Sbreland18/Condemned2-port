@@ -863,7 +863,17 @@ if(TARGET Condemned2)
                 --save-dir "${CONDEMNED2_LEVEL_DIR}/save_vulkan" --config-dir "${CONDEMNED2_LEVEL_DIR}/config_vulkan"
                 --log "${CMAKE_CURRENT_BINARY_DIR}/test_level_vulkan.log" --timeout 260
                 ${CONDEMNED2_LEVEL_CHECK} --mute --no-pause-unfocused ${CONDEMNED2_LEVEL_PRESSES})
-    set_tests_properties(level_renders level_renders_vulkan PROPERTIES
+    # The level's game audio plays (Phase 3): the XMA contexts are decoded through the decoder
+    # registers (patches/xma_apu.cpp) and the render-driver output from 175 s to 195 s is
+    # measured (--check-audio; muted, so it is measured but not played): it fails (exit 7) when
+    # under a quarter of its frames have sound or the RMS is below -50 dBFS. Measured on Rock
+    # Bottom: RMS -38.2 dBFS, peak 0.30, sound in 100% of frames.
+    add_test(NAME level_audio_plays
+        COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
+                --save-dir "${CONDEMNED2_LEVEL_DIR}/save_audio" --config-dir "${CONDEMNED2_LEVEL_DIR}/config_d3d12"
+                --log "${CMAKE_CURRENT_BINARY_DIR}/test_level_audio.log" --timeout 260
+                --check-audio 175:20 --mute --no-pause-unfocused ${CONDEMNED2_LEVEL_PRESSES})
+    set_tests_properties(level_renders level_renders_vulkan level_audio_plays PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 330
         FIXTURES_REQUIRED level_fresh

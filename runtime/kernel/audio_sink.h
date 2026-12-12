@@ -27,6 +27,12 @@ namespace Kernel
         virtual void Submit(const float* interleaved) = 0;
     };
 
+    // --check-audio START:SECONDS[:WAV]: measure the render-driver output from START seconds
+    // after process start for SECONDS (RMS, peak, the fraction of frames that are not silent),
+    // log it, optionally write it to WAV (48 kHz, 6-channel float), and end the process: 0 if
+    // the game was heard (see kernel_audio.cpp, AudioCheck), 7 if not. False if malformed.
+    bool SetAudioCheck(const char* spec);
+
     // Install before the title starts; the sink must outlive the guest.
     void SetAudioSink(AudioSink* sink);
 }
