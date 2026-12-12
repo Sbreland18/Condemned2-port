@@ -11,7 +11,10 @@ Hardware: dev PC, RTX 5090. Every guest address below is from Condemned 2's own 
 | 2/3 | b32d4ad, bb52bff | exit 2, 0 stubs hit, 1 VdSwap | `XamNotifyCreateListener` returned 0 (below) |
 | 4 | 692e5cc | exit 2 after 8.7 s, 4 swaps headless (42 windowed) | heap corruption, two crash sites |
 | 5 | ee2f38a | exit 3 (range-checked indirect call, third crash site) | same corruption |
-| 6 | 48ba528 | exit 2 / 3 after 7.5–8.3 s (exit 4 when slowed by `--trace`) | `PM4_COND_WRITE` skipped by the null GPU (below) |
+| 6 | 48ba528 | exit 2 / 3 after 7.5–8.3 s (exit 4 when slowed by `--trace`) | heap corruption by the tile-fixup worker (below) |
+| 7 | f7511b3 | same crashes | page 0 shared as every thread's TLS |
+| 8 | 8511a8d | no crash; hang at 60 s (fixup worker loops on a zeroed table) | predication packets skipped |
+| 9 | 3e554ce | **runs**: intro movies, credit cinematic, title screen, attract video at 140 s; stable 240 s; 300 swaps in 18 s | — |
 
 ## XAM notification listeners (692e5cc)
 - *What:* `XamNotifyCreateListener` returns a listener handle (a manual-reset kernel event) and
@@ -53,7 +56,9 @@ Hardware: dev PC, RTX 5090. Every guest address below is from Condemned 2's own 
   cursor (gate at 0x82671490 / +356 / +360 comes from the stream itself).
 - *Next lead:* the null GPU also skipped `SET_BIN_MASK_LO/HI` and `SET_BIN_SELECT_LO/HI` (0x60-0x63:
   predication state for tile passes), `EVENT_WRITE` (0x46) and `EVENT_WRITE_EXT` (0x5A: the screen
-  extents D3D's predicated tiling reads back). All are executed as Xenia now. **Verification pending.**
+  extents D3D's predicated tiling reads back). All are executed as Xenia now (3e554ce). **Verified:**
+  boot 9, 3 of 3 runs, no hang; thread 6 idles in its wait (lr=8267199C) and the title reaches
+  the attract video.
 
 ## Per-thread TLS (PCR + 0)
 - *What:* every guest thread gets a TLS block as in Xenia's `XThread::Create`: the xex's static TLS
@@ -62,9 +67,17 @@ Hardware: dev PC, RTX 5090. Every guest address below is from Condemned 2's own 
 - *Why:* PCR + 0 was 0, so all threads used guest page 0 as their TLS: sub_82575828 (`lwz r30,0(r13)`
   … `stwx r29,r31,r30`, r31 = 4) on thread 1 stored 0x4019ACF0 at address 4, which every thread then
   shared, and which the fixup walk followed from its null chain. D3D keeps per-thread state in TLS, so
-  this is a likely cause of the ring / fixup mix-up. **Verification pending (boot 8).**
+  this was a cross-thread hazard in itself. **Verified:** boot 8 log `XEX TLS: 64 slots, static data 16
+  bytes (template 0x82972800, 16 bytes)`; guest 0x0–0xF stays zero; the crashes stop (the hang that
+  remained was the predication packets).
 - Also found: the fixup table at A0061700 lives inside the command ring and is overwritten by the
   CPU's own constant copy (sub_82668690) about 9 s later, while the worker is still pointed at it.
+
+## Front-end tests re-derived
+- `boot_reaches_front_end`: `--exit-on-open attractvideo.vid --timeout 200` (opens at 140.3 s).
+- `title_screen_renders`: `--check-frame 7400` (windowed presents 60 swaps/s; title screen from
+  swap ~6650 to ~8300), CheckFrame thresholds 1000 colours / 1.5% lit (title: 1383 / 2.9%; black:
+  110 / 0.0%). The old swap 1000 landed on the WB Games logo.
 
 ## Limits / open
 - Guest page 0 is mapped (all 4 GB is committed), so null chains read data instead of faulting;

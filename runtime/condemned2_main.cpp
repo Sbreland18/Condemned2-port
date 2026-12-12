@@ -73,13 +73,13 @@
 
 namespace
 {
-    // Render test (ctest title_screen_renders): the frame must not be blank or flat. Thresholds
-    // are well below the title screen's (logged), which before the renderer drew it was black
-    // or a single colour.
+    // Render test (ctest title_screen_renders): the frame must not be blank or flat. Condemned 2's
+    // title screen is a white logo and one line of text on black (1383 distinct colours, 2.9% lit
+    // pixels; a black frame has 110 and 0.0%), so the thresholds sit between the two.
     [[noreturn]] void CheckFrame(Rhi::Device& device, Rhi::Texture* frame, uint64_t swap)
     {
-        constexpr size_t kMinColours = 5000;
-        constexpr double kMinLit = 0.2; // fraction of pixels with any channel above 16/255
+        constexpr size_t kMinColours = 1000;
+        constexpr double kMinLit = 0.015; // fraction of pixels with any channel above 16/255
         std::vector<uint8_t> rgba;
         if (frame == nullptr || !device.ReadTexture(*frame, rgba) || rgba.empty())
         {
@@ -98,7 +98,7 @@ namespace
         }
         const double lit_fraction = double(lit) / double(pixels);
         const bool pass = colours.size() >= kMinColours && lit_fraction >= kMinLit;
-        LOG_GPU(INFO, "Frame check at VdSwap #%llu: %ux%u, %zu distinct colours (need %zu), %.1f%% lit (need %.0f%%): %s",
+        LOG_GPU(INFO, "Frame check at VdSwap #%llu: %ux%u, %zu distinct colours (need %zu), %.1f%% lit (need %.1f%%): %s",
                 static_cast<unsigned long long>(swap), frame->Width(), frame->Height(), colours.size(), kMinColours,
                 lit_fraction * 100.0, kMinLit * 100.0, pass ? "pass" : "FAIL");
         Kernel::EndProcess(pass ? 0 : 6);

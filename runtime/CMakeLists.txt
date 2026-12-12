@@ -786,16 +786,24 @@ if(CONDEMNED2_GAME_CODE)
         COMMAND Condemned2Headless "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_boot_main_loop.log"
                 --timeout 40 --exit-after-swaps 300)
-    # The front end runs. PHASE 1 TODO (Condemned 2): the milestone below is Condemned's
-    # (its attract mode opening AttractVideo.wmv); re-derive the first front-end asset from a
-    # Condemned 2 boot log before relying on this test.
+    # The front end runs: the intro movies (hd_sega_0411, esrb, wbglogo2, jasoncomp,
+    # monolithbumper .vid) and the mission_01 credit-sequence cinematic play, the
+    # "CONDEMNED 2 / Press [A] to continue" title screen idles, and its attract mode opens
+    # interface\menu\movies\attractvideo.vid (about 140 s in, headless and windowed alike, since
+    # the movies run on their own clock). The title screen opens no file of its own (its menu
+    # scenes come from the archives at boot), so the attract video is the first file only the
+    # front end opens.
     add_test(NAME boot_reaches_front_end
         COMMAND Condemned2Headless "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_boot_front_end.log"
-                --timeout 90 --exit-on-open AttractVideo.wmv)
-    set_tests_properties(boot_reaches_main_loop boot_reaches_front_end PROPERTIES
+                --timeout 200 --exit-on-open attractvideo.vid)
+    set_tests_properties(boot_reaches_main_loop PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 120
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(boot_reaches_front_end PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 240
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
 
@@ -806,17 +814,25 @@ if(TARGET Condemned2)
         COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_windowed.log"
                 --timeout 40 --exit-after-swaps 120 --mute --no-pause-unfocused)
-    # The title screen renders: the frame presented at VdSwap 1000 (about 34 s in; the
-    # "Press START" screen fades in after the intro movies end, about swap 720) is read back
-    # and must have at least 5000 distinct colours and 20% lit pixels (about 45000 and 53%
-    # when it passes; CheckFrame in condemned2_main.cpp).
+    # The title screen renders. The windowed runner presents 60 swaps a second; the intro
+    # movies and the credit-sequence cinematic run to about 110 s (swap ~6600), then the
+    # "CONDEMNED 2 / Press [A] to continue" screen stays up until the attract video at about
+    # 140 s (swap ~8300). The frame at VdSwap 7400 (about 124 s, mid-way) is read back; the
+    # title screen is a still image: 1383 distinct colours and 2.9% lit pixels at swaps 6900
+    # and 7400 alike, against 110 colours and 0.0% for a black frame between movies.
+    # CheckFrame (condemned2_main.cpp) requires 1000 colours and 1.5% lit. Swap-based: revisit
+    # when Phase 4 changes presentation pacing (a time-based check would be sturdier).
     add_test(NAME title_screen_renders
         COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_title_screen.log"
-                --timeout 60 --check-frame 1000 --mute --no-pause-unfocused)
-    set_tests_properties(windowed_presents_swaps title_screen_renders PROPERTIES
+                --timeout 180 --check-frame 7400 --mute --no-pause-unfocused)
+    set_tests_properties(windowed_presents_swaps PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 120
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(title_screen_renders PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 240
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
 
