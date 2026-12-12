@@ -8,3 +8,4 @@
 | `runtime/CMakeLists.txt` PC Settings package step still looks for Condemned's `extracted/Layer0.Arch00` (skips cleanly). Condemned 2 has `Layer01/02.Arch02` and links no XUI library: re-derive in Phase 4 | Phase 0 | open | |
 | Carried-over kernel shim comments cite *Condemned* call sites (e.g. `kernel_xam_misc.cpp` XGetLanguage, `kernel_video_info.cpp`, `kernel_objects.cpp` ExCreateThread). Re-verify each against Condemned 2 during the §7.3 stub audit | Phase 1 | open | |
 | An indirect call to guest address 0 reads the function table outside guest memory and crashes (exit 2) instead of the clean exit-3 report | Phase 1 | open | |
+| `XamNotifyCreateListener` returned 0 (Condemned stub), so Condemned 2's online service failed init and its "OnlineService" thread called through a null object (boot 2/3 crash). Now a real listener after Xenia | Phase 1 | closed | Phase 1 listener commit |

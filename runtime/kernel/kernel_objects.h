@@ -29,6 +29,11 @@ namespace Kernel
     bool SetEventHandle(uint32_t handle);
     bool ResetEventHandle(uint32_t handle);
 
+    // Create a host-owned event with a guest handle and body (e.g. the wait handle of a XAM
+    // notification listener, which titles may pass to the Nt*/Ke* wait calls). Returns the
+    // handle, or 0 if its guest body could not be allocated.
+    uint32_t CreateEventHandle(bool manual_reset, bool initial_state);
+
     // Close a kernel-object handle; false if the handle is not one.
     bool CloseObjectHandle(uint32_t handle);
 

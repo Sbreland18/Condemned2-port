@@ -506,6 +506,19 @@ namespace Kernel
         return o != nullptr && SetEvent(o, false) >= 0;
     }
 
+    uint32_t CreateEventHandle(bool manual_reset, bool initial_state)
+    {
+        auto ev = std::make_shared<Event>();
+        ev->type = manual_reset ? kTypeNotificationEvent : kTypeSynchronizationEvent;
+        ev->manual_reset = manual_reset;
+        ev->signaled = initial_state;
+        ev->guest_addr = AllocBody(ev->type, kEventBodySize);
+        if (ev->guest_addr == 0)
+            return 0;
+        WriteSignalState(*ev);
+        return AddHandle(ev);
+    }
+
     bool CloseObjectHandle(uint32_t handle)
     {
         // The object (and its guest body) stays alive: Ke*/Ob* callers may still hold the
