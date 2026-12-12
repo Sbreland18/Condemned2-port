@@ -126,3 +126,32 @@ V = left stick click (hook); Q or middle mouse = right stick click (kick); Tab =
 **Limits (open items):** not verified with a mouse: the right-stick fallback in the antenna prompts, chain
 attacks (double pull), the forensic-tool wheel, and block by both mouse buttons; replays of a recording are
 open-loop (they drift after load-time differences).
+
+## Milestone 4: /mods/ loose-file override
+**What:** a file at `<mods>\<archive path>` (for example `mods\interface\menu\movies\esrb.vid` or
+`mods\fx\world.fxp`) replaces that file, whether the game finds it in the `.Arch02` archives or in the disc's
+loose `Game` folder. The mods folder is `--mods-dir`, or `mods\` next to the executable. Each replaced path is
+logged once.
+
+**How:** the file manager opens a game file through its search list, read from `default.archcfg`
+(`d:\Game`, `d:\Layer02.Arch02`, `d:\Layer01.Arch02`). The walker is `sub_821B3CF0` (r4 = path, r5 = one
+archive or 0). It uses `sub_82200790` for an archive entry (type 0; the lookup is `sub_82200498` and the open
+`sub_821FFA78`) and `sub_821FF3C0` for a loose directory (type 1: `"%s%s"` at 0x82091AD0, then
+`sub_82214378`). `patches/mods_archive.cpp` hooks the walker: when `Vfs::HasModFile(path)`, it opens the path
+through the game's own loose-directory opener with the directory `game:`, and the VFS serves that from the mods
+folder. The engine opens loose movies itself as `d:\Game\<path>`, so the VFS also maps `d:\Game\<path>` to
+`<mods>\<path>` (`vfs.cpp`).
+
+**Verified** (RTX 5090, D3D12):
+- `--mods-dir build\p9\mods` with `interface\menu\movies\esrb.vid` = a copy of the disc's
+  `monolithbumper.vid`, and an empty `fx\tracertest.fxp`.
+  - Log: "VFS: d:\Game\interface\menu\movies\esrb.vid replaced by mod file …", and
+    "Mods: fx\tracertest.fxp served from the mods folder instead of the archives".
+  - The captures at 4–6 s show the Monolith logo where the ESRB screen was. The game went on to the intros.
+- `vfs_mods` ctest: a made-up disc and mods folder, no game data.
+- Builds: 0 warnings; ctest passes on both builds.
+
+**Limits:**
+- Directory listings still show only the disc.
+- Files the game reads from inside a `.bndl` bundle are replaced only as a whole bundle.
+- No mod was built from archive content, because there is no `.Arch02` extractor yet.

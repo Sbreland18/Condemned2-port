@@ -183,10 +183,22 @@ namespace Vfs
             else
             {
                 host = rest.empty() ? g_game_dir : g_game_dir / rest;
+                // The disc's Game folder is the engine's loose-file root (default.archcfg lists
+                // d:\Game before the archives), so d:\Game\<path> takes <mods>\<path>, the
+                // same file name a mod of an archive file uses; <mods>\<rest> also wins.
                 std::error_code ec;
-                if (!g_mods_dir.empty() && !rest.empty() && std::filesystem::is_regular_file(g_mods_dir / rest, ec))
+                std::filesystem::path mod;
+                if (!g_mods_dir.empty() && !rest.empty())
                 {
-                    host = g_mods_dir / rest;
+                    if (Lower(rest).rfind("game\\", 0) == 0 && rest.size() > 5 &&
+                        std::filesystem::is_regular_file(g_mods_dir / rest.substr(5), ec))
+                        mod = g_mods_dir / rest.substr(5);
+                    else if (std::filesystem::is_regular_file(g_mods_dir / rest, ec))
+                        mod = g_mods_dir / rest;
+                }
+                if (!mod.empty())
+                {
+                    host = mod;
                     std::lock_guard lock(g_mods_mutex);
                     if (g_mods_reported.insert(Lower(rest)).second)
                         LOG_KERNEL(INFO, "VFS: %s replaced by mod file %s", guest_path.c_str(), host.string().c_str());

@@ -902,6 +902,15 @@ if(NOT WIN32)
 endif()
 add_test(NAME achievements COMMAND AchievementsTest)
 
+# /mods/ loose files (kernel/vfs.h): <mods>\<archive path> wins over the disc; a made-up disc
+# and mods folder in a temporary directory (no game data needed).
+add_executable(VfsModsTest kernel/vfs_mods_test.cpp kernel/vfs.cpp kernel/log.cpp)
+target_include_directories(VfsModsTest PRIVATE kernel)
+if(NOT WIN32)
+    target_compile_options(VfsModsTest PRIVATE "${CONDEMNED2_HOST_COMPAT}")
+endif()
+add_test(NAME vfs_mods COMMAND VfsModsTest)
+
 # The rendering-tier choice (gpu/render_caps.h); no GPU needed.
 add_executable(RenderCapsTest gpu/render_caps_test.cpp gpu/render_caps.cpp gpu/dlss5_slot.cpp)
 if(NOT WIN32)
