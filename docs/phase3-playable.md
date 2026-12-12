@@ -9,7 +9,8 @@ D3D12, menu path to Rock Bottom and about 5 minutes of scripted play (`build\p7\
 `Checkpoint.sav` content packages), pad input reaches user 0, pause menu opens and resumes. Found:
 - **No XMA audio decoded.** The title imports only `XMACreateContext` / `XMAReleaseContext` and drives the
   decoder through its registers (milestone 1).
-- **The main-menu cursor does not move** with scripted D-pad or stick input (milestone 2).
+- The main-menu cursor seemed not to move with scripted D-pad or stick input: a timing error in the
+  probe, see milestone 2.
 - **Mouse look has no hook** (`MouseAim = direct` feeds `Kernel::TakeLookDelta`, which nothing reads).
 - Movies are Bink (`BIKi` in `d:\Game\interface\menu\movies\*.vid`), decoded by the title's own code.
 - Archive member lookup (candidate for the `/mods/` hook): `sub_82200498(archive, path)`, a case-insensitive
@@ -61,3 +62,28 @@ D3D12, menu path to Rock Bottom and about 5 minutes of scripted play (`build\p7\
   rotating index for the same reason); `0x7FEA1804` writes are ignored, as in Xenia.
 - XMA sample rates and channel counts are decoded per context; output is the 5.1 render driver at 48 kHz,
   downmixed by XAudio2 to the device.
+
+## Milestone 2: main-menu navigation and the Multiplayer entry
+**What:** the main menu is navigated with the D-pad and the left stick, and the Multiplayer entry fails
+gracefully offline.
+
+**How (no code change):** the survey's failed presses were a timing error in the probe. `--capture-output`
+times count from the window opening (about 3 s after process start) while `--press` times count from
+process start, and the legal screen wants A, not START. Every DOWN press fell before the main menu was up.
+The input path is as Xenia expects: the title polls `XamInputGetState` only (no keystroke imports) through
+`sub_82201AB8`; `sub_82215450` keeps the current and previous state per pad when the packet number changes;
+the menu turns a navigation axis into key codes 130–133 (`sub_82367070`: up/down/left/right when the axis
+crosses a threshold, with auto-repeat in `sub_82367FD8`), which `sub_82366A30` maps to Scaleform arrow keys
+(38/40/37/39).
+
+**Verified** (`build\p9\nav_sheet.png`, `mp_sheet.png`, `mp2_sheet.png`; presses after the menu is up:
+`START@127 A@134 A@139`, then from 150 s):
+- D-pad DOWN moves one entry per press; a 0.5 s left-stick push moves two (auto-repeat); left stick UP
+  moves back.
+- **Multiplayer** opens the Multiplayer Menu (Xbox LIVE, System Link).
+  - Xbox LIVE: a dialog "This gamer profile is not signed in to Xbox LIVE" with OK; A closes it.
+  - System Link: a dialog "No network connection found." with OK; A closes it.
+  - B returns to the main menu. No hang, no stub hit (0 STUB lines), no new warnings.
+
+**Limits:** the Multiplayer Menu shows a small noisy rectangle at the top left of its panel (a render
+artefact, logged in `open-items.md`).

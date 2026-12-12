@@ -17,3 +17,5 @@
 | Type-9 (LZX, XMemDecompress) archive decoder for host tools (shader prebuild, button prompts, `xui_mod.py`): clean-room decoder or libmspack (LGPL, owner approval) | Phase 2 | open, needed in Phase 3/4 | |
 | `XMsgInProcessCall(0xFA, 0x0007001B)` unhandled and `update:` device unmapped (non-fatal) | Phase 1 | open, Phase 3 stub audit | |
 | Default `graphics.ini` still writes child RT keys (`RtStaticCache` etc.) as on; parents are off, so no RT work runs. Tidy to off | Phase 2 | open | |
+| Multiplayer Menu panel shows a small noisy rectangle at its top left (render artefact; `build\p9\mp_sheet.png`) | Phase 3 | open | |
+| Mouse look: `MouseAim = direct` feeds `Kernel::TakeLookDelta`, which no hook reads yet (re-derive the aim hook) | Phase 3 | open | |
