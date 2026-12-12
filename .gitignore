@@ -10,8 +10,7 @@
 *.xex
 *.xexp
 *.iso
-*.Arch00
-*.Arch01
+*.Arch0[0-9]
 *.archcfg
 *.xzp
 *.xur
@@ -26,6 +25,7 @@ Data[0-9][0-9][0-9][0-9]
 /recomp/generated/
 
 # Third-party tool downloads (binaries are fetched, not vendored)
+/ref/
 /tools/extract-xiso/
 /tools/xextool/
 *.zip
