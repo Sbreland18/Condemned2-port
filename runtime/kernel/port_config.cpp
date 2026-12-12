@@ -31,12 +31,13 @@ namespace Port
         std::atomic<bool> g_hdr_calibrating{false};
         std::atomic<int> g_prompt_set{0};
 
-        constexpr char kDefaultFile[] = R"(# Condemned PC port graphics and frame-rate options. Edit and restart the game, or change them
+        constexpr char kDefaultFile[] = R"(# Condemned 2 PC port graphics and frame-rate options. Edit and restart the game, or change them
 # in the game: Options > PC Settings (saved here).
 
 # on: the game presents each frame as soon as it is drawn, instead of the Xbox 360's 30 fps
-# (two vertical blanks per frame) and 45 fps cap. off: the original pacing.
-UnlockFrameRate = on
+# (two vertical blanks per frame) and its frame cap. off: the original pacing. Off by default
+# until Condemned 2's frame limiter is re-derived and its timing measured uncapped (Phase 4).
+UnlockFrameRate = off
 
 # Frame-rate cap with UnlockFrameRate = on (0 = none).
 FrameRateLimit = 0
@@ -51,14 +52,16 @@ Backend = d3d12
 
 # Picture aspect ratio: auto (the desktop display's), 16:9, 16:10, 21:9, 32:9 or W:H. Wider than
 # 16:9 shows more to the sides (Hor+); 16:10 (Steam Deck) shows more above and below with the
-# same width of view (1280x800); narrower than 16:10 is kept at 16:10.
-AspectRatio = auto
+# same width of view (1280x800); narrower than 16:10 is kept at 16:10. 16:9 by default until
+# Condemned 2's field-of-view and HUD hooks are re-derived (Phase 4).
+AspectRatio = 16:9
 
 # HDR10 output when Windows HDR is on for the game's display (off: always SDR). The game's
 # picture is SDR; PaperWhite sets how bright its white is (nits; auto = Windows' "SDR content
 # brightness", so the game matches the desktop), and PeakBrightness how far the brightest
 # highlights are expanded (nits; auto = the display's reported peak, at most 4x PaperWhite).
-HDR = on
+# Off by default until verified on Condemned 2 (Phase 4).
+HDR = off
 PaperWhite = auto
 PeakBrightness = auto
 # Black point (PC Settings > HDR calibration): -10 lifts the darkest shades, 10 crushes them, in
@@ -228,7 +231,9 @@ SubtitleSize = normal
 # Upscaler = fsr, UpscalerMode = quality, DynamicResolution = 60, the ray-traced effects off,
 # PerformanceOverlay = off. Each can still be changed afterwards. On the Deck's 16:10 screen
 # AspectRatio = auto gives a 1280x800 picture with the same width of view (above).
-Preset = auto
+# custom by default: auto and the levels turn ray-traced effects on, which stay off by default
+# (CLAUDE.md §2) until Condemned 2's scene and light capture are re-derived (Phase 5).
+Preset = custom
 )";
 
         // The settings the Steam Deck preset writes (Config::Preset), as graphics.ini lines.

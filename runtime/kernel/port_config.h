@@ -13,7 +13,7 @@ namespace Port
         // Frame rate (patches/frame_rate.cpp). unlock_fps: the title presents every frame as
         // soon as it is drawn (presentation interval 0) and its own 45 fps cap (MaxFPS in
         // autoexec.cfg) is replaced by fps_limit. fps_limit: 0 = no cap.
-        bool unlock_fps = true;
+        bool unlock_fps = false; // graphics.ini default; Condemned 2's limiter hook is Phase 4
         float fps_limit = 0.0f;
         // Host swap chain: wait for the display's vertical blank. Off presents immediately
         // (with tearing where the display allows it, e.g. VRR / G-Sync / FreeSync).
@@ -26,7 +26,7 @@ namespace Port
         // Aspect ratio of the game's back buffer (patches/widescreen.cpp): 0 = the desktop
         // display's. Wider than 16:9 widens the picture (Hor+: the same height, more to the
         // sides); 16:9 and narrower keep the Xbox 360's 1280x720.
-        float aspect = 0.0f;
+        float aspect = 16.0f / 9.0f; // graphics.ini default 16:9 until the Phase 4 hooks exist
         // Derived at startup by ResolveRenderSize: the back buffer the title creates and the
         // host's logical render target (1280 x 720 unless widened).
         unsigned render_width = 1280, render_height = 720;
@@ -34,7 +34,7 @@ namespace Port
         // otherwise SDR. paper_white: nits for the title's SDR white (0 = Windows' SDR content
         // brightness); peak: nits that the brightest highlights are expanded to (0 = the
         // display's reported peak, at most 4x paper white).
-        bool hdr = true;
+        bool hdr = false; // graphics.ini default until verified on Condemned 2 (Phase 4)
         float paper_white = 0.0f, peak_brightness = 0.0f;
         // HDR black point in steps of half a percent of the SDR code range, -10 (lift) to 10
         // (crush); 0 = as the title draws it (Rhi::Device::SetHdrLevels).
