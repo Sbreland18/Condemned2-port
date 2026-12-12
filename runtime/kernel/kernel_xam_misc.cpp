@@ -198,9 +198,9 @@ PPC_FUNC(__imp__XMsgCancelIORequest)
     ctx.r3.u64 = 0;
 }
 
-// u32 XGetLanguage() -> 1 (English), as Xenia for an NTSC-U title. sub_828EB370 (0x828EB4D8)
-// switches on 3-6 (German, French, Spanish, Italian) and sub_82AB0E68 (0x82AB0E78) on 1-9; the
-// old stub's 0 is XLanguage "invalid".
+// u32 XGetLanguage() -> 1 (English), as Xenia for an NTSC-U title. Condemned 2's only caller,
+// sub_82179010 (0x821790C4), turns values of 10 and above into 1 and uses the result as a table
+// index (0x82179198 rlwinm r31,r31,2,0,29); 0 is XLanguage "invalid".
 PPC_FUNC(__imp__XGetLanguage)
 {
     (void)base;
@@ -209,8 +209,7 @@ PPC_FUNC(__imp__XGetLanguage)
 }
 
 // void XGetVideoMode(X_VIDEO_MODE* mode): the same structure as VdQueryVideoMode (Xenia).
-// sub_82742BD0 (0x82742C10) keeps the width and height as floats in its object (+132/+136) and
-// reads the widescreen flag (+0xC); the old stub left them as stack contents.
+// Not imported by Condemned 2 (absent from import_table.inc); kept for the shared runtime.
 PPC_FUNC(__imp__XGetVideoMode)
 {
     (void)base;
@@ -218,9 +217,12 @@ PPC_FUNC(__imp__XGetVideoMode)
     Video::WriteVideoModeForXam(ctx.r3.u32);
 }
 
-// u32 XamGetSystemVersion() -> 0. VERIFIED_NOOP: Xenia's value. The call site this comment
-// named (sub_82CD81B0) is Condemned's; Condemned 2's callers are still to be re-verified
-// (docs/open-items.md).
+// u32 XamGetSystemVersion() -> 0. VERIFIED_NOOP: Xenia's value; every Condemned 2 caller takes
+// its older-system branch with it. sub_82864308 (0x82864314) and sub_828643E0 (0x828643EC)
+// compare (v & 0x00FFFF00) with 0x0008A100 and below it ask XMP through XMsgInProcessCall
+// (0xFA, 0x0007001B), whose failure their caller sub_8268BA10 ignores; sub_82651998
+// (0x826519B0) compares v with 0x20096B00; sub_82686D50 (0x82686D70) and sub_82686F90
+// (0x82686FB4) compare it with 0x200A3200 and skip a call below it.
 PPC_FUNC(__imp__XamGetSystemVersion)
 {
     (void)base;
@@ -230,8 +232,8 @@ PPC_FUNC(__imp__XamGetSystemVersion)
 
 // NTSTATUS XamGetExecutionId(u32* info): *info = guest pointer to the XEX execution info
 // header (0x18 bytes: media id, version, base version, title id +0xC, ...), as Xenia.
-// sub_82B5B170 (0x82B5B19C) dereferences it and compares the title id's high half (+12); the old
-// stub left *info as stack contents.
+// Condemned 2's caller sub_82653F60 (0x82653F88) dereferences it and compares the title id's
+// high half (lhz +12) with its argument >> 16, returning 1627 on a mismatch or a failure.
 PPC_FUNC(__imp__XamGetExecutionId)
 {
     (void)base;

@@ -52,6 +52,11 @@ namespace
     }
 }
 
+// Handler for indirect calls outside the code range (recomp/indirect_call.h); set with the
+// function table. Defined here so host-only builds without Condemned2Recomp also link.
+extern "C" void (*g_condemned2_unmapped_indirect)(PPCContext& ctx, uint8_t* base);
+void (*g_condemned2_unmapped_indirect)(PPCContext& ctx, uint8_t* base) = nullptr;
+
 namespace GuestMemory
 {
 #ifdef _WIN32
@@ -285,6 +290,7 @@ namespace GuestMemory
 
     size_t InstallFunctionTable(const PPCFuncMapping* mappings, PPCFunc* unmapped)
     {
+        g_condemned2_unmapped_indirect = unmapped;
         // Every 4-byte code slot first points at `unmapped`, so an indirect call to an
         // address the recompiler did not see as a function start is caught and logged.
         for (uint64_t a = PPC_CODE_BASE; a < PPC_CODE_BASE + PPC_CODE_SIZE; a += 4)

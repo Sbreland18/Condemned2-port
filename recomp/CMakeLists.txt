@@ -31,4 +31,8 @@ else()
     target_compile_options(Condemned2Recomp PRIVATE -ffp-model=strict -march=sandybridge)
 endif()
 
-target_precompile_headers(Condemned2Recomp PRIVATE "${CONDEMNED2_PPC_DIR}/ppc_recomp_shared.h")
+# indirect_call.h replaces PPC_CALL_INDIRECT_FUNC with a range-checked version; it must come
+# after ppc_recomp_shared.h (which defines PPC_CODE_BASE / PPC_CODE_SIZE).
+target_precompile_headers(Condemned2Recomp PRIVATE
+    "${CONDEMNED2_PPC_DIR}/ppc_recomp_shared.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/indirect_call.h")
