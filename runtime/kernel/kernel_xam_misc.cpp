@@ -168,6 +168,33 @@ namespace
     }
 }
 
+// u32 XGetAVPack() -> 6, Xenia's value (it notes titles treat anything but 3/4/6/8 as PAL).
+// New in Condemned 2 (one call during boot).
+PPC_FUNC(__imp__XGetAVPack)
+{
+    (void)base;
+    IMPORT_ENTER(XGetAVPack);
+    ctx.r3.u64 = 6;
+}
+
+// u32 XGetGameRegion() -> 0xFFFF (all regions), Xenia's value. New in Condemned 2.
+PPC_FUNC(__imp__XGetGameRegion)
+{
+    (void)base;
+    IMPORT_ENTER(XGetGameRegion);
+    ctx.r3.u64 = 0xFFFF;
+}
+
+// u32 XMsgCancelIORequest(XOVERLAPPED* overlapped, u32 wait) -> 0, as Xenia. New in
+// Condemned 2 (4 calls during boot). VERIFIED_NOOP: every XMsg request here completes before
+// XMsgStartIORequest returns, so there is never a pending request to cancel or wait for.
+PPC_FUNC(__imp__XMsgCancelIORequest)
+{
+    (void)base;
+    IMPORT_ENTER(XMsgCancelIORequest);
+    ctx.r3.u64 = 0;
+}
+
 // u32 XGetLanguage() -> 1 (English), as Xenia for an NTSC-U title. sub_828EB370 (0x828EB4D8)
 // switches on 3-6 (German, French, Spanish, Italian) and sub_82AB0E68 (0x82AB0E78) on 1-9; the
 // old stub's 0 is XLanguage "invalid".

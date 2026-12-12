@@ -249,6 +249,14 @@ namespace Imports
                        #lib, #Name, ordinal, uint32_t(record), block);                                \
             if (strcmp(#Name, "KeTimeStampBundle") == 0)                                              \
                 Kernel::StartTimeStampBundle(block);                                                  \
+            if (strcmp(#Name, "XboxKrnlVersion") == 0)                                                \
+            {                                                                                         \
+                /* Xenia's values: 2.0xFFFF.0xFFFF, qfe 0x80 (titles only compare >=) */               \
+                GuestMemory::Write16(block + 0, 2);                                                   \
+                GuestMemory::Write16(block + 2, 0xFFFF);                                              \
+                GuestMemory::Write16(block + 4, 0xFFFF);                                              \
+                GuestMemory::Base()[block + 6] = 0x80;                                                \
+            }                                                                                         \
         }
 #include "import_table.inc"
 #undef CONDEMNED2_IMPORT_FUNC

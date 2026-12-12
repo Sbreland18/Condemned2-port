@@ -6,3 +6,5 @@
 | Distinct Condemned 2 icon badge (`tools/icon/` still carries the Condemned badge) | Phase 0 | open | |
 | Launcher hashes / title ID / manifest still Condemned's | Phase 0 | open, fixed after phase0.md is filled | |
 | `runtime/CMakeLists.txt` PC Settings package step still looks for Condemned's `extracted/Layer0.Arch00` (skips cleanly). Condemned 2 has `Layer01/02.Arch02` and links no XUI library: re-derive in Phase 4 | Phase 0 | open | |
+| Carried-over kernel shim comments cite *Condemned* call sites (e.g. `kernel_xam_misc.cpp` XGetLanguage, `kernel_video_info.cpp`, `kernel_objects.cpp` ExCreateThread). Re-verify each against Condemned 2 during the §7.3 stub audit | Phase 1 | open | |
+| An indirect call to guest address 0 reads the function table outside guest memory and crashes (exit 2) instead of the clean exit-3 report | Phase 1 | open | |

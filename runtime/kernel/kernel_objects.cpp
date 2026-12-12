@@ -5,7 +5,8 @@
 //   DISPATCHER_HEADER (0x10): u8 type, u8 absolute, u8 size, u8 inserted, be32 signal_state,
 //                             be32 wait_list_flink, be32 wait_list_blink
 //   type: 0 = notification event (manual reset), 1 = synchronization event (auto reset),
-//         6 = thread
+//         2 = mutant, 5 = semaphore (be32 limit at +0x10), 6 = thread,
+//         8 = notification timer, 9 = synchronization timer (Xenia's dispatcher types)
 //   timeouts: be64, negative = relative in 100 ns units, positive = absolute FILETIME.
 
 #include "process_exit.h"
@@ -28,6 +29,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -43,12 +45,21 @@ namespace
     constexpr uint32_t X_STATUS_INVALID_PARAMETER = 0xC000000D;
     constexpr uint32_t X_STATUS_NO_MEMORY = 0xC0000017;
     constexpr uint32_t X_STATUS_OBJECT_TYPE_MISMATCH = 0xC0000024;
+    constexpr uint32_t X_STATUS_MUTANT_NOT_OWNED = 0xC0000046;
+    constexpr uint32_t X_STATUS_SEMAPHORE_LIMIT_EXCEEDED = 0xC0000047;
 
     constexpr uint8_t kTypeNotificationEvent = 0;
     constexpr uint8_t kTypeSynchronizationEvent = 1;
+    constexpr uint8_t kTypeMutant = 2;
+    constexpr uint8_t kTypeSemaphore = 5;
     constexpr uint8_t kTypeThread = 6;
+    constexpr uint8_t kTypeNotificationTimer = 8;
+    constexpr uint8_t kTypeSynchronizationTimer = 9;
 
     constexpr uint32_t kEventBodySize = 0x10;
+    constexpr uint32_t kSemaphoreBodySize = 0x14; // header + limit
+    constexpr uint32_t kMutantBodySize = 0x20;
+    constexpr uint32_t kTimerBodySize = 0x28;
     constexpr uint32_t kThreadBodySize = 0x200;      // zeroed; header and thread id (+332) modelled
     constexpr uint32_t kPcrSize = 0x2000;            // r13 block, zeroed except the fields below
     // PCR + 268 (u8): number of the hardware thread the code runs on. The title's graphics
@@ -105,6 +116,25 @@ namespace
         bool manual_reset = false;
     };
 
+    struct Semaphore : Object
+    {
+        int32_t count = 0, limit = 0; // guarded by g_dispatch; count mirrors the signal state
+    };
+
+    struct Mutant : Object
+    {
+        uint32_t owner = 0;     // guest thread id, 0 = free (g_dispatch)
+        uint32_t recursion = 0; // g_dispatch
+    };
+
+    struct Timer : Object
+    {
+        bool manual_reset = false;
+        bool armed = false; // g_dispatch
+        std::chrono::steady_clock::time_point due{};
+        std::chrono::milliseconds period{0};
+    };
+
     struct ThreadExit
     {
         uint32_t code;
@@ -140,6 +170,11 @@ namespace
     HostOs::Thread* g_main_thread_host = nullptr; // host thread of the title's first guest thread (lives in g_threads)
 
     thread_local Thread* t_thread = nullptr;
+
+    uint32_t CurrentThreadIdLocked()
+    {
+        return t_thread != nullptr ? t_thread->id : 0;
+    }
 
     void WriteSignalState(const Object& o)
     {
@@ -190,6 +225,17 @@ namespace
         if (it != g_by_guest.end())
             return it->second;
         const uint8_t type = GuestMemory::Base()[ptr];
+        if (type == kTypeSemaphore)
+        {
+            // Initialised by the game itself (KeInitializeSemaphore registers its own).
+            auto sem = std::make_shared<Semaphore>();
+            sem->type = type;
+            sem->guest_addr = ptr;
+            sem->count = int32_t(GuestMemory::Read32(ptr + 4));
+            sem->limit = int32_t(GuestMemory::Read32(ptr + 0x10));
+            g_by_guest.emplace(ptr, sem);
+            return sem;
+        }
         if (type != kTypeNotificationEvent && type != kTypeSynchronizationEvent)
         {
             LOG_KERNEL(WARN, "Object at 0x%08X has dispatcher type %u: not supported yet", ptr, type);
@@ -225,26 +271,117 @@ namespace
         return std::chrono::steady_clock::now() + std::chrono::microseconds(relative_100ns / 10);
     }
 
-    uint32_t Wait(const std::shared_ptr<Object>& o, uint32_t timeout_ptr)
+    // ---- dispatcher state (all under g_dispatch) --------------------------------------
+
+    void WriteState(Object& o)
+    {
+        if (auto* sem = dynamic_cast<Semaphore*>(&o))
+            GuestMemory::Write32(o.guest_addr + 4, uint32_t(sem->count));
+        else if (auto* m = dynamic_cast<Mutant*>(&o))
+            GuestMemory::Write32(o.guest_addr + 4, m->owner == 0 ? 1 : 0);
+        else
+            WriteSignalState(o);
+    }
+
+    // Timers signal when their due time passes (checked whenever a waiter looks).
+    void UpdateTimer(Timer& t, std::chrono::steady_clock::time_point now)
+    {
+        if (t.armed && !t.signaled && now >= t.due)
+        {
+            t.signaled = true;
+            if (t.period.count() > 0)
+                t.due += t.period;
+            else
+                t.armed = false;
+            WriteSignalState(t);
+        }
+    }
+
+    bool IsReady(Object& o, uint32_t self)
+    {
+        if (auto* sem = dynamic_cast<Semaphore*>(&o))
+            return sem->count > 0;
+        if (auto* m = dynamic_cast<Mutant*>(&o))
+            return m->owner == 0 || m->owner == self;
+        if (auto* t = dynamic_cast<Timer*>(&o))
+            UpdateTimer(*t, std::chrono::steady_clock::now());
+        return o.signaled;
+    }
+
+    // A wait on `o` was satisfied: consume what the wait consumes.
+    void Satisfy(Object& o, uint32_t self)
+    {
+        if (auto* ev = dynamic_cast<Event*>(&o); ev != nullptr && !ev->manual_reset)
+            ev->signaled = false;
+        else if (auto* sem = dynamic_cast<Semaphore*>(&o))
+            sem->count--;
+        else if (auto* m = dynamic_cast<Mutant*>(&o))
+        {
+            m->owner = self;
+            m->recursion++;
+        }
+        else if (auto* t = dynamic_cast<Timer*>(&o); t != nullptr && !t->manual_reset)
+            t->signaled = false;
+        WriteState(o);
+    }
+
+    // Earliest armed timer due time among `objs` (wakes a waiter whose timer fires).
+    std::optional<std::chrono::steady_clock::time_point> NextTimerDue(const std::vector<std::shared_ptr<Object>>& objs)
+    {
+        std::optional<std::chrono::steady_clock::time_point> next;
+        for (const auto& o : objs)
+            if (auto* t = dynamic_cast<Timer*>(o.get()); t != nullptr && t->armed && !t->signaled)
+                if (!next || t->due < *next)
+                    next = t->due;
+        return next;
+    }
+
+    // Wait for all (`wait_all`) or any of `objs`. Returns STATUS_WAIT_0 + index (any),
+    // STATUS_SUCCESS (all) or STATUS_TIMEOUT. As Xenia's XObject::WaitMultiple.
+    uint32_t WaitObjects(const std::vector<std::shared_ptr<Object>>& objs, bool wait_all, uint32_t timeout_ptr)
     {
         const auto deadline = Deadline(timeout_ptr);
         std::unique_lock lock(g_dispatch);
-        auto ready = [&] { return o->signaled; };
-        if (deadline)
+        const uint32_t self = CurrentThreadIdLocked();
+        for (;;)
         {
-            if (!g_dispatch_cv.wait_until(lock, *deadline, ready))
+            if (wait_all)
+            {
+                bool all = true;
+                for (const auto& o : objs)
+                    all = all && IsReady(*o, self);
+                if (all)
+                {
+                    for (const auto& o : objs)
+                        Satisfy(*o, self);
+                    return X_STATUS_SUCCESS;
+                }
+            }
+            else
+            {
+                for (size_t i = 0; i < objs.size(); i++)
+                    if (IsReady(*objs[i], self))
+                    {
+                        Satisfy(*objs[i], self);
+                        return uint32_t(i); // STATUS_WAIT_0 + i
+                    }
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (deadline && now >= *deadline)
                 return X_STATUS_TIMEOUT;
+            auto wake = deadline;
+            if (const auto timer = NextTimerDue(objs); timer && (!wake || *timer < *wake))
+                wake = timer;
+            if (wake)
+                g_dispatch_cv.wait_until(lock, *wake);
+            else
+                g_dispatch_cv.wait(lock);
         }
-        else
-        {
-            g_dispatch_cv.wait(lock, ready);
-        }
-        if (auto* ev = dynamic_cast<Event*>(o.get()); ev != nullptr && !ev->manual_reset)
-        {
-            ev->signaled = false;
-            WriteSignalState(*ev);
-        }
-        return X_STATUS_SUCCESS;
+    }
+
+    uint32_t Wait(const std::shared_ptr<Object>& o, uint32_t timeout_ptr)
+    {
+        return WaitObjects({o}, true, timeout_ptr);
     }
 
     // Returns the previous state, or -1 if `o` is not an event.
@@ -584,6 +721,317 @@ PPC_FUNC(__imp__KeWaitForSingleObject)
 }
 
 // ---------------------------------------------------------------------------------------
+// Semaphores, mutants, timers (new imports in Condemned 2; signatures and results as Xenia)
+// ---------------------------------------------------------------------------------------
+
+static void WarnNamed(const char* fn, uint32_t attrs, uint32_t lr)
+{
+    if (attrs != 0 && GuestMemory::Read32(attrs + 4) != 0)
+        LOG_KERNEL(WARN, "%s: named objects are not shared yet (attrs 0x%08X, lr=%08X)", fn, attrs, lr);
+}
+
+static uint32_t ReleaseSemaphoreObject(Semaphore& sem, int32_t release, const char* fn, uint32_t lr)
+{
+    std::lock_guard lock(g_dispatch);
+    const int32_t previous = sem.count;
+    if (release <= 0 || int64_t(sem.count) + release > sem.limit)
+        LOG_KERNEL(WARN, "%s: release %d on 0x%08X (count %d, limit %d) passes the limit (lr=%08X)", fn, release,
+                   sem.guest_addr, sem.count, sem.limit, lr);
+    sem.count = int32_t(std::min<int64_t>(int64_t(sem.count) + std::max(release, 0), sem.limit));
+    WriteState(sem);
+    g_dispatch_cv.notify_all();
+    return uint32_t(previous);
+}
+
+// KeInitializeSemaphore(KSEMAPHORE* sem, s32 count, s32 limit)
+PPC_FUNC(__imp__KeInitializeSemaphore)
+{
+    (void)base;
+    IMPORT_ENTER(KeInitializeSemaphore);
+    const uint32_t ptr = ctx.r3.u32;
+    auto sem = std::make_shared<Semaphore>();
+    sem->type = kTypeSemaphore;
+    sem->guest_addr = ptr;
+    sem->count = int32_t(ctx.r4.u32);
+    sem->limit = int32_t(ctx.r5.u32);
+    GuestMemory::Base()[ptr] = kTypeSemaphore;
+    GuestMemory::Base()[ptr + 2] = uint8_t(kSemaphoreBodySize / 4);
+    GuestMemory::Write32(ptr + 0x10, uint32_t(sem->limit));
+    {
+        std::lock_guard lock(g_dispatch);
+        WriteState(*sem);
+    }
+    {
+        std::lock_guard lock(g_table_mutex);
+        g_by_guest[ptr] = sem;
+    }
+    LOG_KERNEL(TRACE, "KeInitializeSemaphore 0x%08X count %d limit %d (lr=%08X)", ptr, sem->count, sem->limit,
+               uint32_t(ctx.lr));
+}
+
+// KeReleaseSemaphore(KSEMAPHORE* sem, u32 increment, s32 adjustment, u32 wait) -> previous count
+PPC_FUNC(__imp__KeReleaseSemaphore)
+{
+    (void)base;
+    IMPORT_ENTER(KeReleaseSemaphore);
+    auto sem = std::dynamic_pointer_cast<Semaphore>(FromPointer(ctx.r3.u32));
+    if (sem == nullptr)
+    {
+        LOG_KERNEL(WARN, "KeReleaseSemaphore: 0x%08X is not a semaphore (lr=%08X)", ctx.r3.u32, uint32_t(ctx.lr));
+        ctx.r3.u64 = 0;
+        return;
+    }
+    ctx.r3.u64 = ReleaseSemaphoreObject(*sem, int32_t(ctx.r5.u32), "KeReleaseSemaphore", uint32_t(ctx.lr));
+}
+
+// NtCreateSemaphore(u32* handle_out, OBJECT_ATTRIBUTES* attrs, s32 count, s32 limit)
+PPC_FUNC(__imp__NtCreateSemaphore)
+{
+    (void)base;
+    IMPORT_ENTER(NtCreateSemaphore);
+    const uint32_t handle_out = ctx.r3.u32;
+    WarnNamed("NtCreateSemaphore", ctx.r4.u32, uint32_t(ctx.lr));
+    const int32_t count = int32_t(ctx.r5.u32), limit = int32_t(ctx.r6.u32);
+    if (limit <= 0 || count < 0 || count > limit)
+    {
+        if (handle_out != 0)
+            GuestMemory::Write32(handle_out, 0);
+        ctx.r3.u64 = X_STATUS_INVALID_PARAMETER;
+        return;
+    }
+    auto sem = std::make_shared<Semaphore>();
+    sem->type = kTypeSemaphore;
+    sem->count = count;
+    sem->limit = limit;
+    sem->guest_addr = AllocBody(kTypeSemaphore, kSemaphoreBodySize);
+    if (sem->guest_addr == 0)
+    {
+        ctx.r3.u64 = X_STATUS_NO_MEMORY;
+        return;
+    }
+    GuestMemory::Write32(sem->guest_addr + 0x10, uint32_t(limit));
+    {
+        std::lock_guard lock(g_dispatch);
+        WriteState(*sem);
+    }
+    const uint32_t h = AddHandle(sem);
+    if (handle_out != 0)
+        GuestMemory::Write32(handle_out, h);
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// NtReleaseSemaphore(u32 handle, s32 release_count, s32* previous_count)
+PPC_FUNC(__imp__NtReleaseSemaphore)
+{
+    (void)base;
+    IMPORT_ENTER(NtReleaseSemaphore);
+    auto sem = std::dynamic_pointer_cast<Semaphore>(FromHandle(ctx.r3.u32));
+    uint32_t previous = 0;
+    uint32_t status = X_STATUS_SUCCESS;
+    if (sem == nullptr)
+        status = X_STATUS_INVALID_HANDLE;
+    else
+        previous = ReleaseSemaphoreObject(*sem, int32_t(ctx.r4.u32), "NtReleaseSemaphore", uint32_t(ctx.lr));
+    if (ctx.r5.u32 != 0)
+        GuestMemory::Write32(ctx.r5.u32, previous);
+    ctx.r3.u64 = status;
+}
+
+// NtCreateMutant(u32* handle_out, OBJECT_ATTRIBUTES* attrs, u32 initial_owner)
+PPC_FUNC(__imp__NtCreateMutant)
+{
+    (void)base;
+    IMPORT_ENTER(NtCreateMutant);
+    const uint32_t handle_out = ctx.r3.u32;
+    WarnNamed("NtCreateMutant", ctx.r4.u32, uint32_t(ctx.lr));
+    auto m = std::make_shared<Mutant>();
+    m->type = kTypeMutant;
+    m->guest_addr = AllocBody(kTypeMutant, kMutantBodySize);
+    if (m->guest_addr == 0)
+    {
+        ctx.r3.u64 = X_STATUS_NO_MEMORY;
+        return;
+    }
+    {
+        std::lock_guard lock(g_dispatch);
+        if (ctx.r5.u32 != 0)
+        {
+            m->owner = CurrentThreadIdLocked();
+            m->recursion = 1;
+        }
+        WriteState(*m);
+    }
+    const uint32_t h = AddHandle(m);
+    if (handle_out != 0)
+        GuestMemory::Write32(handle_out, h);
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// NtReleaseMutant(u32 handle, u32 unknown) -> NTSTATUS
+PPC_FUNC(__imp__NtReleaseMutant)
+{
+    (void)base;
+    IMPORT_ENTER(NtReleaseMutant);
+    auto m = std::dynamic_pointer_cast<Mutant>(FromHandle(ctx.r3.u32));
+    if (m == nullptr)
+    {
+        ctx.r3.u64 = X_STATUS_INVALID_HANDLE;
+        return;
+    }
+    std::lock_guard lock(g_dispatch);
+    if (m->owner != CurrentThreadIdLocked() || m->recursion == 0)
+    {
+        LOG_KERNEL(WARN, "NtReleaseMutant: %08X not owned by thread %u (owner %u, lr=%08X)", ctx.r3.u32,
+                   CurrentThreadIdLocked(), m->owner, uint32_t(ctx.lr));
+        ctx.r3.u64 = X_STATUS_MUTANT_NOT_OWNED;
+        return;
+    }
+    if (--m->recursion == 0)
+    {
+        m->owner = 0;
+        g_dispatch_cv.notify_all();
+    }
+    WriteState(*m);
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// NtCreateTimer(u32* handle_out, OBJECT_ATTRIBUTES* attrs, u32 timer_type)
+// timer_type 0 = notification (manual reset), 1 = synchronization (auto reset).
+PPC_FUNC(__imp__NtCreateTimer)
+{
+    (void)base;
+    IMPORT_ENTER(NtCreateTimer);
+    const uint32_t handle_out = ctx.r3.u32;
+    WarnNamed("NtCreateTimer", ctx.r4.u32, uint32_t(ctx.lr));
+    auto t = std::make_shared<Timer>();
+    t->manual_reset = ctx.r5.u32 == 0;
+    t->type = t->manual_reset ? kTypeNotificationTimer : kTypeSynchronizationTimer;
+    t->guest_addr = AllocBody(t->type, kTimerBodySize);
+    if (t->guest_addr == 0)
+    {
+        ctx.r3.u64 = X_STATUS_NO_MEMORY;
+        return;
+    }
+    const uint32_t h = AddHandle(t);
+    if (handle_out != 0)
+        GuestMemory::Write32(handle_out, h);
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// NtSetTimerEx(u32 handle, s64* due_time, void* apc_routine, u32 unk_one, void* apc_arg,
+//              u32 resume, u32 period_ms, u32 unk_zero)
+PPC_FUNC(__imp__NtSetTimerEx)
+{
+    (void)base;
+    IMPORT_ENTER(NtSetTimerEx);
+    auto t = std::dynamic_pointer_cast<Timer>(FromHandle(ctx.r3.u32));
+    if (t == nullptr)
+    {
+        ctx.r3.u64 = X_STATUS_INVALID_HANDLE;
+        return;
+    }
+    if (ctx.r5.u32 != 0)
+        LOG_KERNEL(WARN, "NtSetTimerEx: APC routine 0x%08X (arg 0x%08X) is not delivered yet (lr=%08X)", ctx.r5.u32,
+                   ctx.r7.u32, uint32_t(ctx.lr));
+    const auto due = Deadline(ctx.r4.u32);
+    std::lock_guard lock(g_dispatch);
+    t->due = due.value_or(std::chrono::steady_clock::now());
+    t->period = std::chrono::milliseconds(ctx.r9.u32);
+    t->armed = true;
+    t->signaled = false;
+    WriteSignalState(*t);
+    g_dispatch_cv.notify_all();
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// NtCancelTimer(u32 handle, u32* current_state)
+PPC_FUNC(__imp__NtCancelTimer)
+{
+    (void)base;
+    IMPORT_ENTER(NtCancelTimer);
+    auto t = std::dynamic_pointer_cast<Timer>(FromHandle(ctx.r3.u32));
+    uint32_t status = X_STATUS_SUCCESS;
+    if (t == nullptr)
+        status = X_STATUS_INVALID_HANDLE;
+    else
+    {
+        std::lock_guard lock(g_dispatch);
+        t->armed = false;
+    }
+    if (ctx.r4.u32 != 0)
+        GuestMemory::Write32(ctx.r4.u32, 0); // as Xenia
+    ctx.r3.u64 = status;
+}
+
+// KeWaitForMultipleObjects(u32 count, void** objects, u32 wait_type, u32 wait_reason,
+//                          u32 processor_mode, u32 alertable, u64* timeout, void* wait_blocks)
+// wait_type 0 = WaitAll, 1 = WaitAny.
+PPC_FUNC(__imp__KeWaitForMultipleObjects)
+{
+    (void)base;
+    IMPORT_ENTER(KeWaitForMultipleObjects);
+    std::vector<std::shared_ptr<Object>> objs;
+    for (uint32_t i = 0; i < ctx.r3.u32; i++)
+    {
+        auto o = FromPointer(GuestMemory::Read32(ctx.r4.u32 + i * 4));
+        if (o == nullptr)
+        {
+            LOG_KERNEL(WARN, "KeWaitForMultipleObjects: object %u (0x%08X) unsupported (lr=%08X)", i,
+                       GuestMemory::Read32(ctx.r4.u32 + i * 4), uint32_t(ctx.lr));
+            ctx.r3.u64 = X_STATUS_INVALID_PARAMETER;
+            return;
+        }
+        objs.push_back(std::move(o));
+    }
+    ctx.r3.u64 = WaitObjects(objs, ctx.r5.u32 == 0, ctx.r9.u32);
+}
+
+// NtWaitForMultipleObjectsEx(u32 count, u32* handles, u32 wait_type, u32 wait_mode,
+//                            u32 alertable, u64* timeout)
+PPC_FUNC(__imp__NtWaitForMultipleObjectsEx)
+{
+    (void)base;
+    IMPORT_ENTER(NtWaitForMultipleObjectsEx);
+    std::vector<std::shared_ptr<Object>> objs;
+    for (uint32_t i = 0; i < ctx.r3.u32; i++)
+    {
+        auto o = FromHandle(GuestMemory::Read32(ctx.r4.u32 + i * 4));
+        if (o == nullptr)
+        {
+            LOG_KERNEL(WARN, "NtWaitForMultipleObjectsEx: handle %u (%08X) invalid (lr=%08X)", i,
+                       GuestMemory::Read32(ctx.r4.u32 + i * 4), uint32_t(ctx.lr));
+            ctx.r3.u64 = X_STATUS_INVALID_PARAMETER;
+            return;
+        }
+        objs.push_back(std::move(o));
+    }
+    ctx.r3.u64 = WaitObjects(objs, ctx.r5.u32 == 0, ctx.r8.u32);
+}
+
+// NtDuplicateObject(u32 handle, u32* new_handle, u32 options): a new handle to the same
+// object (handle -2 = the current thread). options 1 = DUPLICATE_CLOSE_SOURCE. As Xenia.
+PPC_FUNC(__imp__NtDuplicateObject)
+{
+    (void)base;
+    IMPORT_ENTER(NtDuplicateObject);
+    auto o = FromHandle(ctx.r3.u32);
+    if (o == nullptr)
+    {
+        LOG_KERNEL(WARN, "NtDuplicateObject: invalid handle %08X (lr=%08X)", ctx.r3.u32, uint32_t(ctx.lr));
+        if (ctx.r4.u32 != 0)
+            GuestMemory::Write32(ctx.r4.u32, 0xFFFFFFFF);
+        ctx.r3.u64 = X_STATUS_INVALID_HANDLE;
+        return;
+    }
+    const uint32_t h = AddHandle(o);
+    if (ctx.r4.u32 != 0)
+        GuestMemory::Write32(ctx.r4.u32, h);
+    if (ctx.r5.u32 == 1)
+        Kernel::CloseObjectHandle(ctx.r3.u32);
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// ---------------------------------------------------------------------------------------
 // Threads
 // ---------------------------------------------------------------------------------------
 
@@ -620,6 +1068,30 @@ PPC_FUNC(__imp__ExCreateThread)
     ctx.r3.u64 = X_STATUS_SUCCESS;
 }
 
+// Resume `t` once; returns the previous suspend count.
+static int ResumeThreadObject(const std::shared_ptr<Thread>& t, const char* caller, uint32_t lr)
+{
+    // A thread that suspended itself waits on g_dispatch_cv (NtSuspendThread); one
+    // suspended by another thread was stopped with host->Suspend and is resumed here.
+    std::lock_guard lock(g_dispatch);
+    const int previous = t->suspend_count;
+    LOG_KERNEL(INFO, "%s: thread %u (count %d -> %d) (lr=%08X)", caller, t->id, previous, previous > 0 ? previous - 1 : 0,
+               lr);
+    if (t->suspend_count > 0)
+    {
+        t->suspend_count--;
+        if (t->host_suspends > 0)
+        {
+            t->host_suspends--;
+            t->host->Resume();
+        }
+    }
+    else if (t->started && t.get() != t_thread)
+        t->resume_pending = true; // see NtSuspendThread
+    g_dispatch_cv.notify_all();
+    return previous;
+}
+
 // NtResumeThread(u32 handle, u32* previous_suspend_count)
 PPC_FUNC(__imp__NtResumeThread)
 {
@@ -631,29 +1103,27 @@ PPC_FUNC(__imp__NtResumeThread)
         ctx.r3.u64 = X_STATUS_INVALID_HANDLE;
         return;
     }
-    int previous;
-    {
-        // A thread that suspended itself waits on g_dispatch_cv (NtSuspendThread); one
-        // suspended by another thread was stopped with host->Suspend and is resumed here.
-        std::lock_guard lock(g_dispatch);
-        previous = t->suspend_count;
-        LOG_KERNEL(INFO, "NtResumeThread: thread %u (count %d -> %d) (lr=%08X)", t->id, previous,
-                   previous > 0 ? previous - 1 : 0, uint32_t(ctx.lr));
-        if (t->suspend_count > 0)
-        {
-            t->suspend_count--;
-            if (t->host_suspends > 0)
-            {
-                t->host_suspends--;
-                t->host->Resume();
-            }
-        }
-        else if (t->started && t.get() != t_thread)
-            t->resume_pending = true; // see NtSuspendThread
-        g_dispatch_cv.notify_all();
-    }
+    const int previous = ResumeThreadObject(t, "NtResumeThread", uint32_t(ctx.lr));
     if (ctx.r4.u32 != 0)
         GuestMemory::Write32(ctx.r4.u32, uint32_t(previous));
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// KeResumeThread(KTHREAD* thread) -> NTSTATUS. New in Condemned 2: the two threads created
+// suspended right after KeInitializeSemaphore(0x829703B8) (lr 0x82844DA4; entries 0x82844870
+// and 0x82844938) are started this way. As Xenia: STATUS_INVALID_HANDLE if not a thread.
+PPC_FUNC(__imp__KeResumeThread)
+{
+    (void)base;
+    IMPORT_ENTER(KeResumeThread);
+    auto t = ThreadFromPointer(ctx.r3.u32);
+    if (t == nullptr)
+    {
+        LOG_KERNEL(WARN, "KeResumeThread: 0x%08X is not a thread (lr=%08X)", ctx.r3.u32, uint32_t(ctx.lr));
+        ctx.r3.u64 = X_STATUS_INVALID_HANDLE;
+        return;
+    }
+    ResumeThreadObject(t, "KeResumeThread", uint32_t(ctx.lr));
     ctx.r3.u64 = X_STATUS_SUCCESS;
 }
 

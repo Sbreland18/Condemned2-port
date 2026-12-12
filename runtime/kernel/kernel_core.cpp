@@ -14,6 +14,7 @@
 
 #include <ppc_context.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <map>
@@ -201,6 +202,35 @@ PPC_FUNC(__imp__RtlInitializeCriticalSection)
     const uint32_t cs = ctx.r3.u32;
     InitCriticalSectionFields(cs);
     HostLockFor(cs, true);
+}
+
+// void ExRegisterTitleTerminateNotification(X_EX_TITLE_TERMINATE_REGISTRATION* reg, u32 create)
+// New in Condemned 2 (2 calls during boot). VERIFIED_NOOP: the registration asks to be called
+// back when the title is terminated by the system; the port ends the process itself
+// (Kernel::EndProcess) and never runs such callbacks. Xenia also only records it; nothing is
+// written back to the caller.
+PPC_FUNC(__imp__ExRegisterTitleTerminateNotification)
+{
+    (void)base;
+    IMPORT_ENTER(ExRegisterTitleTerminateNotification);
+    LOG_KERNEL(INFO, "ExRegisterTitleTerminateNotification(0x%08X, %u): recorded only (lr=%08X)", ctx.r3.u32,
+               ctx.r4.u32, uint32_t(ctx.lr));
+}
+
+// RtlInitializeCriticalSectionAndSpinCount(RTL_CRITICAL_SECTION* cs, u32 spin_count) -> NTSTATUS
+// New in Condemned 2 (callers lr 0x82891E2C and 0x825792D0 in the first boot log). As Xenia:
+// the header's "absolute" byte keeps the spin count / 256 (rounded up, at most 255); the
+// host lock does not spin, so the value is only stored for code that reads it back.
+PPC_FUNC(__imp__RtlInitializeCriticalSectionAndSpinCount)
+{
+    (void)base;
+    IMPORT_ENTER(RtlInitializeCriticalSectionAndSpinCount);
+    const uint32_t cs = ctx.r3.u32;
+    const uint32_t spin = std::min<uint32_t>((ctx.r4.u32 + 255) >> 8, 255);
+    InitCriticalSectionFields(cs);
+    GuestMemory::Base()[cs + 1] = uint8_t(spin);
+    HostLockFor(cs, true);
+    ctx.r3.u64 = 0; // X_STATUS_SUCCESS
 }
 
 // RtlEnterCriticalSection(RTL_CRITICAL_SECTION* cs)
