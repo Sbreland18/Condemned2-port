@@ -43,10 +43,17 @@ Hardware: dev PC, RTX 5090. Every guest address below is from Condemned 2's own 
   0xC036FD34) and C (0x82964370), and the fault at dest 0xFFFFFFF6 (crash A).
 - *Producer:* the D3D GPU interrupt callback sub_82671A80 (thread 4) queues the record and sets the
   worker event; the events were verified correct (no early wakes).
-- *Lead:* the null GPU skipped every `PM4_COND_WRITE` (0x45), 395 of 400 skipped packets, all
-  `(7, reg 0x1925, ref, FFFFFFFF, reg 0x1922, n)` with n counting up: a GPU progress register that
-  never advanced. Also skipped: `PM4_REG_RMW` (0x21, 5 packets). Both are now executed as Xenia's
-  `command_processor.cc` does, plus `PM4_REG_TO_MEM` (0x3E). **Verification pending (boot 7).**
+- *First lead (wrong):* the null GPU skipped every `PM4_COND_WRITE` (0x45). Its target 0x1922 is
+  `DC_LUT_RW_INDEX` (Xenia `register_table.inc`): the gamma-ramp upload, not GPU progress, and the CPU
+  never reads it. COND_WRITE, REG_RMW (0x21) and REG_TO_MEM (0x3E) are executed now anyway (f7511b3).
+- *Stale entry:* the worker reads stream entry C005D624 of a command buffer recorded once at boot
+  (record A005D500, fixup table A0061700, IBs A00905A0 / A0096700) and replayed 13 times with gaps
+  growing ×1.5; at 8.8 s the CPU's command writer (dev+48, sub_82668690) reuses that memory, and the
+  next replay hands the worker the overwritten table. No value from the runtime steers the worker's
+  cursor (gate at 0x82671490 / +356 / +360 comes from the stream itself).
+- *Next lead:* the null GPU also skipped `SET_BIN_MASK_LO/HI` and `SET_BIN_SELECT_LO/HI` (0x60-0x63:
+  predication state for tile passes), `EVENT_WRITE` (0x46) and `EVENT_WRITE_EXT` (0x5A: the screen
+  extents D3D's predicated tiling reads back). All are executed as Xenia now. **Verification pending.**
 
 ## Per-thread TLS (PCR + 0)
 - *What:* every guest thread gets a TLS block as in Xenia's `XThread::Create`: the xex's static TLS

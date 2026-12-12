@@ -93,6 +93,13 @@ namespace
     constexpr uint32_t PM4_COND_WRITE = 0x45;
     constexpr uint32_t PM4_REG_RMW = 0x21;
     constexpr uint32_t PM4_REG_TO_MEM = 0x3E;
+    constexpr uint32_t PM4_EVENT_WRITE = 0x46;
+    constexpr uint32_t PM4_EVENT_WRITE_EXT = 0x5A;
+    constexpr uint32_t PM4_SET_BIN_MASK_LO = 0x60;
+    constexpr uint32_t PM4_SET_BIN_MASK_HI = 0x61;
+    constexpr uint32_t PM4_SET_BIN_SELECT_LO = 0x62;
+    constexpr uint32_t PM4_SET_BIN_SELECT_HI = 0x63;
+    constexpr uint32_t kRegVgtEventInitiator = 0x21F9; // Xenia register_table.inc
     // Runtime-private type-3 opcode for the swap packet that VdSwap writes (not a hardware
     // opcode; Xenia uses the same value, PM4_XE_SWAP, for the same purpose). Its first data
     // dword is kSwapMagic, so a stray 0x64 packet is not mistaken for a swap.
@@ -375,6 +382,43 @@ namespace
             case PM4_SET_BIN_SELECT:
                 bin_select = (uint64_t(rd(at + 1)) << 32) | rd(at + 2);
                 break;
+            // The 32-bit halves, as Xenia. Condemned 2's D3D library uses these (not the 64-bit
+            // forms); skipping them left the predication state stale for every tile pass.
+            case PM4_SET_BIN_MASK_LO:
+                bin_mask = (bin_mask & 0xFFFFFFFF00000000ull) | rd(at + 1);
+                break;
+            case PM4_SET_BIN_MASK_HI:
+                bin_mask = (bin_mask & 0xFFFFFFFFull) | (uint64_t(rd(at + 1)) << 32);
+                break;
+            case PM4_SET_BIN_SELECT_LO:
+                bin_select = (bin_select & 0xFFFFFFFF00000000ull) | rd(at + 1);
+                break;
+            case PM4_SET_BIN_SELECT_HI:
+                bin_select = (bin_select & 0xFFFFFFFFull) | (uint64_t(rd(at + 1)) << 32);
+                break;
+            case PM4_EVENT_WRITE:
+                // (initiator[, ...]): Xenia writes the initiator back and nothing else.
+                WriteRegister(kRegVgtEventInitiator, rd(at + 1) & 0x3F);
+                break;
+            case PM4_EVENT_WRITE_EXT:
+            {
+                // (initiator, address | endian): the screen extents of the previous draws, which
+                // D3D's predicated tiling reads to decide which tiles they touch. As Xenia, report
+                // the whole 8192x8192 surface: u16 { min x, max x, min y, max y } in units of 8
+                // pixels, then min z 0, max z 1, stored 8-in-16 (big-endian halves).
+                WriteRegister(kRegVgtEventInitiator, rd(at + 1) & 0x3F);
+                const uint32_t address = rd(at + 2);
+                const uint32_t guest = GuestMemory::PhysicalToGuest(address & ~3u);
+                if (guest == 0)
+                {
+                    LOG_GPU(WARN, "null GPU: EVENT_WRITE_EXT to unallocated physical 0x%08X ignored", address & ~3u);
+                    break;
+                }
+                constexpr uint16_t kExtents[] = {0, 8192 >> 3, 0, 8192 >> 3, 0, 1};
+                for (uint32_t k = 0; k < 6; k++)
+                    GuestMemory::Write16(guest + 2 * k, kExtents[k]);
+                break;
+            }
             case PM4_MEM_WRITE:
                 for (uint32_t k = 1; k < n; k++)
                     WriteMemory(rd(at + 1) + 4 * (k - 1), rd(at + 1 + k));
