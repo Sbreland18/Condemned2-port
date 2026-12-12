@@ -374,6 +374,12 @@ bool CommandProcessor::ConvertVertexElement(const MicrocodeVertexFetch& f, const
         out[0] = field(word(0), 0, 10), out[1] = field(word(0), 10, 10), out[2] = field(word(0), 20, 10);
         out[3] = field(word(0), 30, 2);
         break;
+    case 16: // k_10_11_11: x 11 bits, y 11 bits, z 10 bits (Xenia dxbc_shader_translator_fetch.cc)
+        out[0] = field(word(0), 0, 11), out[1] = field(word(0), 11, 11), out[2] = field(word(0), 22, 10);
+        break;
+    case 17: // k_11_11_10: x 10 bits, y 11 bits, z 11 bits
+        out[0] = field(word(0), 0, 10), out[1] = field(word(0), 10, 11), out[2] = field(word(0), 21, 11);
+        break;
     case 25: // k_16_16
         out[0] = field(word(0), 0, 16), out[1] = field(word(0), 16, 16);
         break;
@@ -399,7 +405,7 @@ uint32_t CommandProcessor::VertexElementBytes(uint32_t format)
 {
     switch (format)
     {
-    case 6: case 7: case 25: case 31: case 36: return 4;
+    case 6: case 7: case 16: case 17: case 25: case 31: case 36: return 4;
     case 26: case 32: case 37: return 8;
     case 57: return 12;
     case 38: return 16;
@@ -1278,6 +1284,24 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
     uint32_t log2_bpp = 0, block = 1;
     Rhi::Format host_format = Rhi::Format::Unknown;
     uint8_t components[4] = {0, 1, 2, 3};
+    // k_24_8 (22) of a depth resolve: its R32_FLOAT copy, depth in every component (Xenia loads
+    // k_24_8 as unorm depth in the red channel). Condemned 2 samples its scene depth this way.
+    if (format == 22 && kind == 0)
+    {
+        const auto resolved = m_resolved.find(base & 0x1FFFFFFF);
+        if (resolved != m_resolved.end() && resolved->second.depth != nullptr)
+        {
+            Rhi::Swizzle swizzle;
+            for (uint32_t i = 0; i < 4; i++)
+            {
+                const uint32_t s = (d[3] >> (1 + 3 * i)) & 7;
+                swizzle.c[i] = s < 4 ? 0 : s == 5 ? 5 : 4;
+            }
+            return m_device->TextureIndex(*resolved->second.depth, swizzle);
+        }
+        LogOnce("k_24_8 texture at 0x%08X is not a depth resolve: not supported yet (sampled as black)", base);
+        return 0;
+    }
     switch (format)
     {
     case 2: host_format = Rhi::Format::R8_UNORM, log2_bpp = 0, components[1] = components[2] = components[3] = 0; break;
@@ -1579,10 +1603,28 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     Rhi::ScopedMarker marker(*m_device, name);
     if (depth)
     {
+        if (rt.depth == nullptr || rt.depth->Width() != pitch || rt.depth->Height() != height)
+        {
+            Rhi::TextureDesc td;
+            td.width = pitch;
+            td.height = height;
+            td.format = Rhi::Format::R32_FLOAT;
+            td.render_target = true;
+            td.name = "resolved depth (k_24_8)";
+            rt.depth = m_device->CreateTexture(td);
+            if (rt.depth == nullptr)
+            {
+                LogOnce("Depth resolve: the R32_FLOAT copy could not be created");
+                return;
+            }
+            const float zero[4] = {0, 0, 0, 0};
+            m_device->ClearTexture(*rt.depth, zero);
+        }
         if (scaled)
-            PackDepth(*rt.texture, rect, float(m_render_size[0]) / float(RenderWidth()), float(m_render_size[1]) / float(RenderHeight()));
+            PackDepth(*rt.texture, *rt.depth, rect, float(m_render_size[0]) / float(RenderWidth()),
+                      float(m_render_size[1]) / float(RenderHeight()));
         else
-            PackDepth(*rt.texture, rect);
+            PackDepth(*rt.texture, *rt.depth, rect);
         // The scene's depth (full-size resolves; the shadow map and other small targets are not)
         // for the scene buffers export at the swap, at the scene's render resolution.
         if (pitch == RenderWidth() && height == RenderHeight())
@@ -2293,7 +2335,9 @@ bool CommandProcessor::UpscaleScene(Rhi::Texture& scene, Rhi::Texture& input)
 // Depth resolve: the eDRAM depth-stencil word (24-bit unorm depth in bits 8-31, stencil in
 // bits 0-7, see ClearAfterResolve) written to an 8_8_8_8 texture with red in bits 0-7, by a
 // pass over the rectangle reading the logical depth target. The stencil byte is written as 0.
-void CommandProcessor::PackDepth(Rhi::Texture& target, const Rhi::Rect& rect, float scale_x, float scale_y)
+// The same pass writes the depth (the 24-bit value as unorm) to `depth_target` (R32_FLOAT),
+// which k_24_8 fetches of the copy sample (BindTexture).
+void CommandProcessor::PackDepth(Rhi::Texture& target, Rhi::Texture& depth_target, const Rhi::Rect& rect, float scale_x, float scale_y)
 {
     if (m_depth_pack == nullptr && !m_depth_pack_failed)
     {
@@ -2307,11 +2351,15 @@ float4 main(uint id : SV_VertexID) : SV_Position
         static const char kPixel[] = R"HLSL(
 cbuffer SharedConstants : register(b2, space4) { uint g_Depth; float2 g_Scale; };
 Texture2D<float4> g_Textures[] : register(t0, space0);
-float4 main(float4 pos : SV_Position) : SV_Target
+struct Out { float4 packed : SV_Target0; float depth : SV_Target1; };
+Out main(float4 pos : SV_Position)
 {
     // g_Scale: depth pixels per target pixel (below 1 for a scene drawn at a lower resolution).
     uint d24 = uint(round(saturate(g_Textures[g_Depth].Load(int3(pos.xy * g_Scale, 0)).r) * 16777215.0));
-    return float4(0, d24 & 0xFF, (d24 >> 8) & 0xFF, d24 >> 16) / 255.0;
+    Out o;
+    o.packed = float4(0, d24 & 0xFF, (d24 >> 8) & 0xFF, d24 >> 16) / 255.0;
+    o.depth = float(d24) / 16777215.0;
+    return o;
 }
 )HLSL";
         std::vector<uint8_t> vs, ps;
@@ -2319,6 +2367,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         Rhi::PipelineDesc desc;
         desc.vertex_shader = &vs;
         desc.pixel_shader = &ps;
+        desc.second_format = Rhi::Format::R32_FLOAT;
         if (m_device->CompileShader(kVertex, false, vs, error) && m_device->CompileShader(kPixel, true, ps, error))
             m_depth_pack = m_device->CreatePipeline(desc);
         else
@@ -2331,7 +2380,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     uint32_t shared[4] = {m_device->TextureIndex(*m_depth, Rhi::Swizzle{}), 0, 0, 0};
     memcpy(&shared[1], &scale_x, 4);
     memcpy(&shared[2], &scale_y, 4);
-    m_device->SetRenderTarget(target, nullptr);
+    m_device->SetRenderTargets(target, depth_target, nullptr);
     m_device->SetViewport(0.0f, 0.0f, float(target.Width()), float(target.Height()));
     m_device->SetScissor(rect.left, rect.top, std::min(rect.right, int32_t(target.Width())), std::min(rect.bottom, int32_t(target.Height())));
     m_device->SetPipeline(*m_depth_pack);

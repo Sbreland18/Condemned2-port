@@ -175,7 +175,7 @@ private:
     void ClearAfterResolve(uint32_t copy_control, const Rhi::Rect& rect);
     // scale: render pixels per logical pixel of the depth read (1 unless the scene is drawn
     // at a lower render resolution, see m_scaled).
-    void PackDepth(Rhi::Texture& target, const Rhi::Rect& rect, float scale_x = 1.0f, float scale_y = 1.0f);
+    void PackDepth(Rhi::Texture& target, Rhi::Texture& depth_target, const Rhi::Rect& rect, float scale_x = 1.0f, float scale_y = 1.0f);
     // Bilinear copy of source_rect of source into target_rect of target (a render target).
     void Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect);
     bool ReadVertexBuffer(uint32_t fetch_constant, std::vector<uint8_t>& out);
@@ -265,6 +265,9 @@ private:
         // Resolves of a scene drawn at a lower render resolution land here first, at the
         // render size, before they are upscaled or stretched into texture.
         std::unique_ptr<Rhi::Texture> low;
+        // Depth resolves: the depth as R32_FLOAT (0-1), for titles that sample the copy as
+        // k_24_8 (format 22) rather than rebuilding it from an 8_8_8_8 view (Condemned 2).
+        std::unique_ptr<Rhi::Texture> depth;
     };
 
     struct FrameStats
