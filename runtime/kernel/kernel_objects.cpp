@@ -18,6 +18,7 @@
 
 #include <ppc_context.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -77,6 +78,15 @@ namespace
     // that field is not modelled and stays 0, so the check never fires.
     constexpr uint32_t kPcrCurrentThread = 256;
     constexpr uint32_t kThreadId = 332;
+    // PCR + 0 (u32): the thread's TLS block (Xenia X_KPCR::tls_ptr). Verified from the title:
+    // sub_82575828 does `lwz r30,0(r13)` then `stwx r29,r31,r30` with r31 = 4, a static TLS
+    // variable. With PCR + 0 left 0, every thread shared guest page 0 as its TLS block, and
+    // thread 1's value at address 4 (0x4019ACF0) was seen by every other thread.
+    constexpr uint32_t kPcrTls = 0;
+    // KTHREAD + 0x68: the TLS block too, as Xenia's XThread::InitializeGuestObject.
+    constexpr uint32_t kThreadTls = 0x68;
+    // Xenia's kDefaultTlsSlotCount when the xex has no TLS header.
+    constexpr uint32_t kDefaultTlsSlots = 1024;
 
     // Lowest hardware thread allowed by an affinity mask (0 if none).
     uint8_t ProcessorFromAffinity(uint32_t affinity)
@@ -148,6 +158,7 @@ namespace
         uint32_t entry = 0;
         uint32_t arg_r3 = 0, arg_r4 = 0;
         uint32_t stack = 0, stack_size = 0, pcr = 0;
+        uint32_t tls = 0; // TLS block: static data, then the dynamic slots
         int suspend_count = 0;      // guarded by g_dispatch
         int host_suspends = 0;      // host->Suspend calls not yet resumed (g_dispatch)
         bool resume_pending = false; // resumed while running; its next self-suspend returns (g_dispatch)
@@ -497,9 +508,18 @@ namespace
         t->stack_size = (stack_size > kMinGuestStack ? stack_size + 0xFFFF : kMinGuestStack) & ~0xFFFFu;
         t->stack = GuestMemory::Alloc(t->stack_size, 0x10000);
         t->pcr = GuestMemory::Alloc(kPcrSize, 0x1000);
+        const GuestMemory::XexTls& tls = GuestMemory::XexTlsInfo();
+        const uint32_t static_size = tls.slot_count != 0 ? tls.data_size : 0;
+        t->tls = GuestMemory::Alloc(static_size + Kernel::TlsSlotCount() * 4, 16); // zeroed
         t->suspend_count = suspended ? 1 : 0;
-        if (t->guest_addr == 0 || t->stack == 0 || t->pcr == 0)
+        if (t->guest_addr == 0 || t->stack == 0 || t->pcr == 0 || t->tls == 0)
             return nullptr;
+        // Static TLS starts as the xex template (Xenia copies raw_data_size bytes; the rest of
+        // data_size stays zero).
+        for (uint32_t k = 0; static_size != 0 && tls.raw_data_address != 0 && k < std::min<uint32_t>(tls.raw_data_size, static_size); k++)
+            GuestMemory::Write8(t->tls + k, GuestMemory::Base()[tls.raw_data_address + k]);
+        GuestMemory::Write32(t->pcr + kPcrTls, t->tls);
+        GuestMemory::Write32(t->guest_addr + kThreadTls, t->tls);
         GuestMemory::Write32(t->pcr + kPcrCurrentThread, t->guest_addr);
         GuestMemory::Write32(t->guest_addr + kThreadId, t->id);
         {
@@ -522,6 +542,20 @@ namespace
 
 namespace Kernel
 {
+    uint32_t TlsSlotCount()
+    {
+        const uint32_t n = GuestMemory::XexTlsInfo().slot_count;
+        return n != 0 ? n : kDefaultTlsSlots;
+    }
+
+    uint32_t CurrentTlsSlots()
+    {
+        if (t_thread == nullptr || t_thread->tls == 0)
+            return 0;
+        const GuestMemory::XexTls& tls = GuestMemory::XexTlsInfo();
+        return t_thread->tls + (tls.slot_count != 0 ? tls.data_size : 0);
+    }
+
     bool SetEventHandle(uint32_t handle)
     {
         auto o = FromHandle(handle);

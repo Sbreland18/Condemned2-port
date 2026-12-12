@@ -38,6 +38,7 @@ namespace
     std::vector<XexResource> g_xex_resources;
     uint32_t g_xex_system_flags = 0;
     std::vector<uint8_t> g_xex_execution_info;
+    GuestMemory::XexTls g_xex_tls;
     std::map<uint32_t, uint32_t> g_physical_views; // physical start -> view base
 
     uint32_t BE32(const uint8_t* p)
@@ -195,6 +196,11 @@ namespace GuestMemory
         return g_xex_execution_info;
     }
 
+    const XexTls& XexTlsInfo()
+    {
+        return g_xex_tls;
+    }
+
     uint32_t LoadXex(const std::string& path)
     {
         std::ifstream f(path, std::ios::binary);
@@ -230,6 +236,12 @@ namespace GuestMemory
                 g_xex_execution_info.assign(d.begin() + value, d.begin() + value + 0x18);
             }
             else if (key == 0x00030000) g_xex_system_flags = value;
+            else if (key == 0x00020104 && value + 16 <= d.size())
+            {
+                g_xex_tls = {BE32(&d[value]), BE32(&d[value + 4]), BE32(&d[value + 8]), BE32(&d[value + 12])};
+                LOG_KERNEL(INFO, "XEX TLS: %u slots, static data %u bytes (template 0x%08X, %u bytes)",
+                           g_xex_tls.slot_count, g_xex_tls.data_size, g_xex_tls.raw_data_address, g_xex_tls.raw_data_size);
+            }
             else if (key == 0x000002FF && value + 4 <= d.size())
             {
                 const uint32_t length = BE32(&d[value]);

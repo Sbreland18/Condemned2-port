@@ -31,6 +31,13 @@ namespace GuestMemory
     // The 0x18-byte execution info header (0x00040006) as stored in the file (big-endian);
     // empty if absent.
     const std::vector<uint8_t>& XexExecutionInfo();
+    // XEX_HEADER_TLS_INFO (0x00020104, Xenia xex2_opt_tls_info): TLS slot count, address and
+    // size of the static TLS template (raw data), and the static TLS size per thread.
+    struct XexTls
+    {
+        uint32_t slot_count = 0, raw_data_address = 0, data_size = 0, raw_data_size = 0;
+    };
+    const XexTls& XexTlsInfo(); // all zero if the header is absent
     // A resource of the loaded XEX (XEX_HEADER_RESOURCE_INFO, 0x000002FF: u32 header size, then
     // 16-byte entries of an 8-character name, the guest address and the size). Condemned has
     // one, named after its title id ("534507D2"): the title's XDBF/SPA data. False if absent.

@@ -10,6 +10,7 @@
 #include "game_pause.h"
 #include "guest_memory.h"
 #include "imports.h"
+#include "kernel_objects.h"
 #include "log.h"
 
 #include <ppc_context.h>
@@ -18,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <map>
+#include <vector>
 #include <thread>
 #include <cstring>
 #include <memory>
@@ -278,30 +280,41 @@ PPC_FUNC(__imp__RtlLeaveCriticalSection)
 // Thread-local storage: per host thread, 64 slots (slot count is a runtime choice).
 // ---------------------------------------------------------------------------------------
 
+// Dynamic TLS slots live in each guest thread's TLS block after its static TLS
+// (Kernel::CurrentTlsSlots, laid out as Xenia's XThread); the slot count is the xex's.
 namespace
 {
-    constexpr uint32_t kTlsSlots = 64;
     std::mutex g_tls_mutex;
-    std::array<bool, kTlsSlots> g_tls_used{};
-    thread_local std::array<uint32_t, kTlsSlots> g_tls_values{};
+    std::vector<bool> g_tls_used; // g_tls_mutex; sized on first use
+
+    // Guest address of slot `i` for the calling thread, or 0 (not a guest thread / out of range).
+    uint32_t TlsSlotAddress(uint32_t i)
+    {
+        const uint32_t slots = Kernel::CurrentTlsSlots();
+        return slots != 0 && i < Kernel::TlsSlotCount() ? slots + i * 4 : 0;
+    }
 }
 
-// KeTlsAlloc() -> index, or 0xFFFFFFFF when none is free
+// KeTlsAlloc() -> index, or 0xFFFFFFFF when none is free. As Xenia, the new slot is zeroed for
+// the calling thread (other threads' blocks start zeroed).
 PPC_FUNC(__imp__KeTlsAlloc)
 {
     (void)base;
     IMPORT_ENTER(KeTlsAlloc);
     std::lock_guard lock(g_tls_mutex);
-    for (uint32_t i = 0; i < kTlsSlots; i++)
+    g_tls_used.resize(Kernel::TlsSlotCount());
+    for (uint32_t i = 0; i < g_tls_used.size(); i++)
     {
         if (!g_tls_used[i])
         {
             g_tls_used[i] = true;
+            if (const uint32_t a = TlsSlotAddress(i); a != 0)
+                GuestMemory::Write32(a, 0);
             ctx.r3.u64 = i;
             return;
         }
     }
-    LOG_KERNEL(WARN, "KeTlsAlloc: all %u slots in use (lr=%08X)", kTlsSlots, uint32_t(ctx.lr));
+    LOG_KERNEL(WARN, "KeTlsAlloc: all %zu slots in use (lr=%08X)", g_tls_used.size(), uint32_t(ctx.lr));
     ctx.r3.u64 = 0xFFFFFFFF;
 }
 
@@ -312,7 +325,7 @@ PPC_FUNC(__imp__KeTlsFree)
     IMPORT_ENTER(KeTlsFree);
     const uint32_t i = ctx.r3.u32;
     std::lock_guard lock(g_tls_mutex);
-    const bool ok = i < kTlsSlots && g_tls_used[i];
+    const bool ok = i < g_tls_used.size() && g_tls_used[i];
     if (ok)
         g_tls_used[i] = false;
     ctx.r3.u64 = ok ? 1 : 0;
@@ -323,8 +336,8 @@ PPC_FUNC(__imp__KeTlsGetValue)
 {
     (void)base;
     IMPORT_ENTER(KeTlsGetValue);
-    const uint32_t i = ctx.r3.u32;
-    ctx.r3.u64 = i < kTlsSlots ? g_tls_values[i] : 0;
+    const uint32_t a = TlsSlotAddress(ctx.r3.u32);
+    ctx.r3.u64 = a != 0 ? GuestMemory::Read32(a) : 0;
 }
 
 // KeTlsSetValue(u32 index, u32 value) -> BOOL
@@ -332,13 +345,13 @@ PPC_FUNC(__imp__KeTlsSetValue)
 {
     (void)base;
     IMPORT_ENTER(KeTlsSetValue);
-    const uint32_t i = ctx.r3.u32;
-    if (i >= kTlsSlots)
+    const uint32_t a = TlsSlotAddress(ctx.r3.u32);
+    if (a == 0)
     {
         ctx.r3.u64 = 0;
         return;
     }
-    g_tls_values[i] = ctx.r4.u32;
+    GuestMemory::Write32(a, ctx.r4.u32);
     ctx.r3.u64 = 1;
 }
 

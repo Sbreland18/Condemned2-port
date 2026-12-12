@@ -48,6 +48,17 @@ Hardware: dev PC, RTX 5090. Every guest address below is from Condemned 2's own 
   never advanced. Also skipped: `PM4_REG_RMW` (0x21, 5 packets). Both are now executed as Xenia's
   `command_processor.cc` does, plus `PM4_REG_TO_MEM` (0x3E). **Verification pending (boot 7).**
 
+## Per-thread TLS (PCR + 0)
+- *What:* every guest thread gets a TLS block as in Xenia's `XThread::Create`: the xex's static TLS
+  (64 slots, 16 bytes static data, template 0x82972800) followed by the dynamic slots used by KeTls*;
+  PCR + 0 and KTHREAD + 0x68 point at it.
+- *Why:* PCR + 0 was 0, so all threads used guest page 0 as their TLS: sub_82575828 (`lwz r30,0(r13)`
+  … `stwx r29,r31,r30`, r31 = 4) on thread 1 stored 0x4019ACF0 at address 4, which every thread then
+  shared, and which the fixup walk followed from its null chain. D3D keeps per-thread state in TLS, so
+  this is a likely cause of the ring / fixup mix-up. **Verification pending (boot 8).**
+- Also found: the fixup table at A0061700 lives inside the command ring and is overwritten by the
+  CPU's own constant copy (sub_82668690) about 9 s later, while the worker is still pointed at it.
+
 ## Limits / open
 - Guest page 0 is mapped (all 4 GB is committed), so null chains read data instead of faulting;
   see `open-items.md`.

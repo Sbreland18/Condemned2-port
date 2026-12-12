@@ -63,6 +63,13 @@ namespace Kernel
     // Guest thread id of the calling host thread (0 if not a guest thread).
     uint32_t CurrentThreadId();
 
+    // Per-thread TLS, laid out as Xenia's XThread::Create: one guest block per thread holding
+    // the static TLS (the xex template, reached by the title through *(r13 + 0)) followed by
+    // TlsSlotCount() dynamic slots (KeTls*). Guest address of the calling thread's first
+    // dynamic slot, or 0 if the caller is not a guest thread.
+    uint32_t CurrentTlsSlots();
+    uint32_t TlsSlotCount();
+
     // Headless test milestones (runner flags --exit-after-swaps / --exit-on-open, used by
     // ctest): when one is reached it is logged and the process ends with exit code 0.
     void SetExitAfterSwaps(uint64_t swaps);           // 0 = off
