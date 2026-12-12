@@ -355,6 +355,11 @@ if(CONDEMNED2_RHI_D3D12)
         target_compile_definitions(Condemned2GpuD3D12 PRIVATE CONDEMNED2_HAS_NRC=1)
         target_include_directories(Condemned2GpuD3D12 SYSTEM PRIVATE "${NRC_SDK_DIR}/Include")
         target_link_libraries(Condemned2GpuD3D12 PRIVATE "${NRC_SDK_DIR}/Lib/x64/NRC_D3D12.lib")
+        # Every executable that links the D3D12 backend (the game and the unit tests) loads
+        # NRC_D3D12.dll only on first use, so tests without the DLL beside them still start
+        # (without this, ButtonGlyphsTest etc. died with STATUS_DLL_NOT_FOUND in build-host).
+        target_link_options(Condemned2GpuD3D12 INTERFACE "/DELAYLOAD:NRC_D3D12.dll")
+        target_link_libraries(Condemned2GpuD3D12 INTERFACE delayimp)
         message(STATUS "NVIDIA NRC SDK: found (${NRC_SDK_DIR})")
     else()
         set(CONDEMNED2_HAS_NRC OFF)
