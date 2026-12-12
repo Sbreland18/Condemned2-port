@@ -90,6 +90,9 @@ namespace
     constexpr uint32_t PM4_EVENT_WRITE_SHD = 0x58;
     constexpr uint32_t PM4_MEM_WRITE = 0x3D;
     constexpr uint32_t PM4_INTERRUPT = 0x54;
+    constexpr uint32_t PM4_COND_WRITE = 0x45;
+    constexpr uint32_t PM4_REG_RMW = 0x21;
+    constexpr uint32_t PM4_REG_TO_MEM = 0x3E;
     // Runtime-private type-3 opcode for the swap packet that VdSwap writes (not a hardware
     // opcode; Xenia uses the same value, PM4_XE_SWAP, for the same purpose). Its first data
     // dword is kSwapMagic, so a stray 0x64 packet is not mistaken for a swap.
@@ -211,6 +214,34 @@ namespace
             }
         }
 
+        uint32_t ReadRegister(uint32_t index) const
+        {
+            return index < kRegisterCount ? GuestMemory::Read32(kRegisterBase + index * 4) : 0;
+        }
+
+        // The polled value of WAIT_REG_MEM / COND_WRITE: wait_info bit 4 selects memory
+        // (address | endian) instead of a register index.
+        uint32_t PollValue(uint32_t wait_info, uint32_t address)
+        {
+            return (wait_info & 0x10) != 0 ? ReadMemory(address) : ReadRegister(address & 0x7FFF);
+        }
+
+        // Comparison codes as in Xenia: 0 never, 1 <, 2 <=, 3 ==, 4 !=, 5 >=, 6 >, 7 always.
+        static bool Compare(uint32_t wait_info, uint32_t value, uint32_t reference)
+        {
+            switch (wait_info & 7)
+            {
+            case 1: return value < reference;
+            case 2: return value <= reference;
+            case 3: return value == reference;
+            case 4: return value != reference;
+            case 5: return value >= reference;
+            case 6: return value > reference;
+            case 7: return true;
+            default: return false;
+            }
+        }
+
         // WAIT_REG_MEM (wait_info, address, reference, mask, interval): stall the command
         // stream until (value & mask) <op> reference. wait_info bit 4 selects memory (address |
         // endian) instead of a register index; the low 3 bits select the comparison (title
@@ -223,21 +254,8 @@ namespace
             bool warned = false;
             while (g_gpu_running.load())
             {
-                const uint32_t value =
-                    ((wait_info & 0x10) != 0 ? ReadMemory(address) : GuestMemory::Read32(kRegisterBase + (address & 0x7FFF) * 4)) & mask;
-                bool matched = false;
-                switch (wait_info & 7)
-                {
-                case 1: matched = value < reference; break;
-                case 2: matched = value <= reference; break;
-                case 3: matched = value == reference; break;
-                case 4: matched = value != reference; break;
-                case 5: matched = value >= reference; break;
-                case 6: matched = value > reference; break;
-                case 7: matched = true; break;
-                default: break;
-                }
-                if (matched)
+                const uint32_t value = PollValue(wait_info, address) & mask;
+                if (Compare(wait_info, value, reference))
                     return;
                 if (!warned && std::chrono::steady_clock::now() - start > std::chrono::seconds(5))
                 {
@@ -382,6 +400,41 @@ namespace
             }
             case PM4_WAIT_REG_MEM:
                 WaitRegMem(rd(at + 1), rd(at + 2), rd(at + 3), rd(at + 4));
+                break;
+            case PM4_COND_WRITE:
+            {
+                // (wait_info, poll address, reference, mask, write address, data), as Xenia's
+                // ExecutePacketType3_COND_WRITE: no stall; if (poll & mask) <op> reference, write
+                // data to memory (wait_info bit 8, address | endian) or to a register. Condemned
+                // 2's D3D library emits (7, reg 0x1925, ref, FFFFFFFF, reg 0x1922, n) with n
+                // counting up; skipping it left that progress register at 0, after which the
+                // tile-fixup worker (sub_82670AB8) was handed an unfilled table and wrote
+                // 0x80000000 | mask across the heap (docs/phase1-boot.md).
+                const uint32_t wait_info = rd(at + 1), poll = rd(at + 2), reference = rd(at + 3), mask = rd(at + 4);
+                const uint32_t write_address = rd(at + 5), data = rd(at + 6);
+                if (Compare(wait_info, PollValue(wait_info, poll) & mask, reference))
+                {
+                    if ((wait_info & 0x100) != 0)
+                        WriteMemory(write_address, data);
+                    else
+                        WriteRegister(write_address & 0x7FFF, data);
+                }
+                break;
+            }
+            case PM4_REG_RMW:
+            {
+                // (rmw_info, and, or), as Xenia: reg = (reg & and) | or, where bit 31 / bit 30 of
+                // rmw_info take the AND / OR operand from the register they name.
+                const uint32_t info = rd(at + 1), and_mask = rd(at + 2), or_mask = rd(at + 3);
+                uint32_t value = ReadRegister(info & 0x1FFF);
+                value &= (info & 0x80000000u) != 0 ? ReadRegister(and_mask & 0x1FFF) : and_mask;
+                value |= (info & 0x40000000u) != 0 ? ReadRegister(or_mask & 0x1FFF) : or_mask;
+                WriteRegister(info & 0x1FFF, value);
+                break;
+            }
+            case PM4_REG_TO_MEM:
+                // (register, address | endian), as Xenia.
+                WriteMemory(rd(at + 2), ReadRegister(rd(at + 1) & 0x7FFF));
                 break;
             case PM4_RUNTIME_SWAP:
                 if (rd(at + 1) == kSwapMagic && g_swap_handler)
