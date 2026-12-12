@@ -18,7 +18,11 @@ if (Test-Path $out) { Get-ChildItem -LiteralPath $out -File | Remove-Item -Force
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Push-Location (Join-Path $root 'tools')
-& (Join-Path $bld 'XenonRecomp\XenonRecomp.exe') (Join-Path $root 'tools\config.toml') (Join-Path $root 'tools\XenonRecomp\XenonUtils\ppc_context.h') *> $log
+# Windows PowerShell 5.1 writes *> as UTF-16 (the Python report tools then see nothing) and,
+# under ErrorActionPreference Stop, turns native stderr into errors. cmd's redirect writes bytes.
+$exe = Join-Path $bld 'XenonRecomp\XenonRecomp.exe'
+# The extra outer quotes survive cmd /c stripping its first and last quote.
+cmd /c "`"`"$exe`" `"$(Join-Path $root 'tools\config.toml')`" `"$(Join-Path $root 'tools\XenonRecomp\XenonUtils\ppc_context.h')`" > `"$log`" 2>&1`""
 $code = $LASTEXITCODE
 Pop-Location
 

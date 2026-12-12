@@ -12340,3 +12340,23 @@ labels = [
     0x8266B924,
 ]
 
+# missed by XenonAnalyse: table 0x8275535C in sub_827551E0, bound cmplwi r29,12
+# (tools/find_missed_tables.py, verified)
+[[switch]]
+base = 0x82755358
+r = 29
+labels = [
+    0x82755390,
+    0x827553E0,
+    0x82755434,
+    0x82755488,
+    0x827554A8,
+    0x827554FC,
+    0x8275551C,
+    0x82755570,
+    0x827555C4,
+    0x827555E4,
+    0x82755624,
+    0x82755604,
+    0x82755644,
+]
