@@ -322,6 +322,11 @@ private:
     std::unique_ptr<Rhi::Texture> m_rt;                                   // logical eDRAM colour target
     std::unique_ptr<Rhi::Texture> m_depth;                                // logical eDRAM depth-stencil target
     bool EnsureTargets();
+    // eDRAM surface views (command_processor_draw.cpp, SurfaceViewScale): the MSAA mode of the
+    // logical target's pixels, by surface row width in samples (pitch x horizontal samples),
+    // taken from the last depth-tested triangle draw of that width.
+    std::map<uint32_t, uint32_t> m_logical_msaa_by_row;
+    bool SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& desc, float& kx, float& ky);
     // Hash of a tuple of 32-bit keys (the guest caches are looked up for every draw).
     struct KeyHash
     {

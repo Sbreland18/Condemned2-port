@@ -7,7 +7,9 @@
 // with predicated tiling, i.e. the same commands once per eDRAM tile with a window offset.
 // The host keeps one logical render target and ignores the window offset (the logical
 // coordinates are the same for every tile), and a resolve copies its logical rectangle into
-// the host texture that stands for the destination guest texture.
+// the host texture that stands for the destination guest texture. Its pixels are those of
+// the scene's surface (pitch 880, 2xMSAA); clears drawn through another view of the same
+// eDRAM (pitch 440, 4xMSAA) are mapped into them (SurfaceViewScale).
 
 #include "command_processor.h"
 #include "guest_memory.h"
@@ -1045,6 +1047,11 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // Viewport transform (PA_CL_VTE_CNTL enables, PA_CL_VPORT_*), folded into clip space for
     // the logical target; PA_SU_VTX_CNTL.pix_center 0 (D3D) puts pixel centres on integers.
     const uint32_t vte = R(PA_CL_VTE_CNTL);
+    // A clear through another MSAA view of the logical surface's eDRAM: its pixels are scaled
+    // into the logical target's (SurfaceViewScale; viewport below, scissor further down).
+    float view_kx = 1.0f, view_ky = 1.0f;
+    if (!scaled)
+        SurfaceViewScale(prim, desc, view_kx, view_ky);
     float scale[3], offset[3];
     for (uint32_t a = 0; a < 3; a++)
     {
@@ -1057,8 +1064,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // its top-left RW x RH pixels: the same clip space, a smaller viewport and scissor.
     const float RW = scaled ? float(m_render_size[0]) : W, RH = scaled ? float(m_render_size[1]) : H;
     shared[70] = ((vte >> 8) & 1) | (((vte >> 9) & 1) << 1) | (((vte >> 10) & 1) << 2); // c17.z
-    const float ndc_scale[4] = {2.0f * scale[0] / W, -2.0f * scale[1] / H, scale[2], 0.0f};
-    float ndc_offset[4] = {2.0f * (offset[0] + half) / W - 1.0f, 1.0f - 2.0f * (offset[1] + half) / H, offset[2], 0.0f};
+    const float ndc_scale[4] = {2.0f * scale[0] * view_kx / W, -2.0f * scale[1] * view_ky / H, scale[2], 0.0f};
+    float ndc_offset[4] = {2.0f * (offset[0] + half) * view_kx / W - 1.0f, 1.0f - 2.0f * (offset[1] + half) * view_ky / H, offset[2],
+                           0.0f};
     if (scaled ? prim != 0x08 : JitterDraw(prim))
     {
         // Moves the picture by m_jitter render pixels (+x right, +y down): clip xy += offset * w.
@@ -1125,9 +1133,12 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     const uint32_t* previous_constants = motion ? NoteObjectDraw(g, vs_constants) : nullptr;
 
     // Scissor (logical coordinates; the window offset is not applied, see the file comment).
+    // (A view-mapped clear's scissor is in its own surface's pixels: scaled like its viewport.)
     const uint32_t tl = R(PA_SC_WINDOW_SCISSOR_TL), br = R(PA_SC_WINDOW_SCISSOR_BR);
-    const int32_t left = int32_t(std::min(tl & 0x3FFF, RenderWidth())), top = int32_t(std::min((tl >> 16) & 0x3FFF, RenderHeight()));
-    const int32_t right = int32_t(std::min(br & 0x3FFF, RenderWidth())), bottom = int32_t(std::min((br >> 16) & 0x3FFF, RenderHeight()));
+    auto sx = [&](uint32_t v) { return std::min(uint32_t(float(v & 0x3FFF) * view_kx), RenderWidth()); };
+    auto sy = [&](uint32_t v) { return std::min(uint32_t(float(v & 0x3FFF) * view_ky), RenderHeight()); };
+    const int32_t left = int32_t(sx(tl)), top = int32_t(sy(tl >> 16));
+    const int32_t right = int32_t(sx(br)), bottom = int32_t(sy(br >> 16));
     if (right <= left || bottom <= top)
     {
         if (Tracing())
@@ -1964,6 +1975,56 @@ void CommandProcessor::EndObjectFrame()
     }
     m_draw_occurrences.clear();
     m_object_draws = m_object_matched = 0;
+}
+
+// eDRAM surface views. eDRAM is addressed in tiles of 80x16 samples (Xenia render target
+// cache, xenos.h kEdramTileWidthSamples / kEdramTileHeightSamples); a pixel is 1x1 samples
+// at 1xMSAA, 1x2 at 2x and 2x2 at 4x, so a 2x tile is 80x8 pixels and a 4x tile 40x8. Two
+// surfaces with the same row width in samples (RB_SURFACE_INFO pitch x horizontal samples)
+// and the same eDRAM bases lay their tiles out identically, and pixel (x, y) of one is pixel
+// (x * sx1 / sx0, y * sy1 / sy0) of the other: the mapping is linear, tile by tile.
+//
+// The logical target holds the pixels of the scene's surface. Condemned 2 clears it at the
+// start of each tile through two views (draws 124-127 of a Rock Bottom frame):
+// rectangle (-0.5,-0.5)-(319.5,719.5) on surface 070201B8 (pitch 440, 4xMSAA) and
+// (639.5,-0.5)-(671.5,719.5) on surface 0E010370 (pitch 880, 2xMSAA), colour base 0, depth base
+// 0x400, z func ALWAYS, colour mask 0xFFFF; i.e. 2x pixels 0-640 and 640-672, the whole tile.
+// Drawn unscaled, the 4x clear covered only 0-320 and depth left in 320-640 kept the scene
+// out of a patch near the tile seam (the white bar). Clears through such a view (rectangle
+// lists that write with z func ALWAYS or without depth, no blend) are scaled into logical
+// pixels; other draws through a mismatched view are drawn as before and logged once.
+// Returns true and sets the factors when the draw is mapped.
+bool CommandProcessor::SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& desc, float& kx, float& ky)
+{
+    const uint32_t surface = R(Reg::RB_SURFACE_INFO);
+    const uint32_t pitch = surface & 0x3FFF, msaa = std::min((surface >> 16) & 3, 2u);
+    if (pitch == 0)
+        return false;
+    auto samples_x = [](uint32_t m) { return m == 2 ? 2u : 1u; };
+    auto samples_y = [](uint32_t m) { return m == 0 ? 1u : 2u; };
+    const uint32_t row = pitch * samples_x(msaa);
+    // The scene's draws (depth-tested triangles) set the logical MSAA for their row width.
+    if (prim != 0x08 && desc.depth_test)
+    {
+        m_logical_msaa_by_row[row] = msaa;
+        return false;
+    }
+    const auto it = m_logical_msaa_by_row.find(row);
+    if (it == m_logical_msaa_by_row.end() || it->second == msaa)
+        return false;
+    const uint32_t logical = it->second;
+    const bool clear = prim == 0x08 && !desc.blend && (!desc.depth_test || desc.depth_func == Rhi::CompareFunc::Always);
+    if (!clear)
+    {
+        LogOnce("Draw through surface %08X (pitch %u, MSAA mode %u) into the logical target of MSAA mode %u: drawn unscaled",
+                surface, pitch, msaa, logical);
+        return false;
+    }
+    kx = float(samples_x(msaa)) / float(samples_x(logical));
+    ky = float(samples_y(msaa)) / float(samples_y(logical));
+    LogOnce("Clear through surface %08X (pitch %u, MSAA mode %u) mapped into the logical target of MSAA mode %u: x %.2f, y %.2f",
+            surface, pitch, msaa, logical, kx, ky);
+    return true;
 }
 
 bool CommandProcessor::ScaledDraw()
