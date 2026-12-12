@@ -1,5 +1,5 @@
 // Compiles the interface (ui/app.slint) into Rust at build time, and on Windows gives the exe
-// its icon (tools/icon/condemned.ico, original art) so Explorer, shortcuts, Steam and the
+// its icon (tools/icon/condemned2.ico, original art) so Explorer, shortcuts, Steam and the
 // taskbar show it.
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +22,7 @@ fn resource_compiler() -> Option<PathBuf> {
 
 fn windows_icon() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let icon = manifest.join("..").join("tools").join("icon").join("condemned.ico");
+    let icon = manifest.join("..").join("tools").join("icon").join("condemned2.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let rc = out.join("launcher_icon.rc");

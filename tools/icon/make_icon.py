@@ -1,16 +1,18 @@
-"""Draws the port's icon (original art: an SCU evidence badge) and writes every form of it.
+"""Draws the Condemned 2 port's icon (original art: an SCU evidence badge) and writes every form of it.
 
     py -I tools/icon/make_icon.py
 
 Design, in the CLAUDE.md §5.5/§5.6 palette: a weathered charcoal tile with a dried-rust
-border, a sodium-amber "C" (Condemned, and a case-file ring) opening to the right, and a
-forensic-cyan evidence marker in the opening. Larger sizes add scuffs and faint scanlines.
+border, a sodium-amber "C" (Condemned, and a case-file ring) opening to the right, a
+forensic-cyan evidence marker in the opening, and a dried-rust crimson "2" inside the ring
+(what tells it apart from the Condemned port's badge). Larger sizes add scuffs and faint
+scanlines.
 It is drawn from geometry here; nothing is taken from the game or its publishers.
 
 Writes (all committed; re-run after changing the design):
-  tools/icon/condemned.ico            16, 20, 24, 32, 40, 48, 64, 128 (DIB) and 256 (PNG)
-  tools/icon/condemned2-256.png        launcher window icon and docs
-  tools/icon/condemned.svg            the clean shapes, as SVG
+  tools/icon/condemned2.ico           16, 20, 24, 32, 40, 48, 64, 128 (DIB) and 256 (PNG)
+  tools/icon/condemned2-256.png       launcher window icon and docs
+  tools/icon/condemned2.svg           the clean shapes, as SVG
   launcher/web/favicon.svg           the same, the download page's favicon
   runtime/gpu/window_icon_pixels.inc  64x64 RGBA for SDL_SetWindowIcon (Linux, Vulkan)
 Standard library only.
@@ -27,6 +29,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 CHARCOAL_IN = (0x1E, 0x22, 0x25)
 CHARCOAL_OUT = (0x0D, 0x0F, 0x10)
 RUST = (0x8C, 0x26, 0x26)
+RUST_BRIGHT = (0xA8, 0x2E, 0x2E)  # the "2": the palette's crimson, lifted to read on charcoal
 AMBER = (0xC8, 0x8A, 0x32)
 CYAN = (0x6F, 0xA3, 0xB0)
 
@@ -35,6 +38,27 @@ BORDER_IN, BORDER_W = 0.035, 0.04
 RING_OUT, RING_IN = 0.335, 0.215
 GAP_DEG = 42  # half-angle of the opening, to the right
 DOT = (0.735, 0.5, 0.075)
+# The "2": a top arc (centre, radius, from 180 degrees over the top to TWO_ARC_END below the
+# right), a diagonal to the bottom-left, and a base bar; strokes TWO_W half-wide.
+TWO_C, TWO_R, TWO_ARC_END = (0.5, 0.448), 0.052, 35
+TWO_BOTTOM, TWO_LEFT, TWO_RIGHT = 0.562, 0.447, 0.556
+TWO_W = 0.024
+
+
+def two_points():
+    a = math.radians(TWO_ARC_END)
+    end = (TWO_C[0] + TWO_R * math.cos(a), TWO_C[1] + TWO_R * math.sin(a))
+    return end, (TWO_LEFT, TWO_BOTTOM), (TWO_RIGHT, TWO_BOTTOM)
+
+
+def in_two(x, y):
+    dx, dy = x - TWO_C[0], y - TWO_C[1]
+    angle = math.degrees(math.atan2(dy, dx))  # y down: the top of the arc is -90
+    if abs(math.hypot(dx, dy) - TWO_R) <= TWO_W and (angle <= TWO_ARC_END or angle >= 179):
+        return True
+    end, corner, right = two_points()
+    return (near_segment(x, y, (end[0], end[1], corner[0], corner[1], TWO_W))
+            or near_segment(x, y, (corner[0], corner[1], right[0], right[1], TWO_W)))
 
 
 def in_rounded_square(x, y, inset, radius):
@@ -87,6 +111,8 @@ def sample(x, y, size):
         scratched = size >= 48 and any(near_segment(x, y, seg) for seg in SCRATCHES)
         if not scratched:
             col = AMBER
+    if in_two(x, y):
+        col = RUST_BRIGHT
     dx, dy, dr = DOT
     dd = (x - dx) ** 2 + (y - dy) ** 2
     if dd <= dr * dr:
@@ -165,14 +191,19 @@ def svg():
     ring = (f"M{o1[0]:.2f} {o1[1]:.2f} A{100*RING_OUT:.2f} {100*RING_OUT:.2f} 0 1 1 {o2[0]:.2f} {o2[1]:.2f} "
             f"L{i1[0]:.2f} {i1[1]:.2f} A{100*RING_IN:.2f} {100*RING_IN:.2f} 0 1 0 {i2[0]:.2f} {i2[1]:.2f} Z")
     hexc = lambda c: '#%02X%02X%02X' % c
+    end, corner, right = two_points()
+    start = (100 * (TWO_C[0] - TWO_R), 100 * TWO_C[1])
+    two = (f"M{start[0]:.2f} {start[1]:.2f} A{100*TWO_R:.2f} {100*TWO_R:.2f} 0 1 1 {100*end[0]:.2f} {100*end[1]:.2f} "
+           f"L{100*corner[0]:.2f} {100*corner[1]:.2f} L{100*right[0]:.2f} {100*right[1]:.2f}")
     b = 100 * (BORDER_IN + BORDER_W / 2)
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <!-- Condemned native PC port icon: original SCU evidence badge (tools/icon/make_icon.py) -->
+  <!-- Condemned 2 native PC port icon: original SCU evidence badge (tools/icon/make_icon.py) -->
   <defs><radialGradient id="g"><stop offset="0" stop-color="{hexc(CHARCOAL_IN)}"/><stop offset="1" stop-color="{hexc(CHARCOAL_OUT)}"/></radialGradient></defs>
   <rect width="100" height="100" rx="{100*TILE_RADIUS:.1f}" fill="url(#g)"/>
   <rect x="{b:.2f}" y="{b:.2f}" width="{100-2*b:.2f}" height="{100-2*b:.2f}" rx="{100*(TILE_RADIUS-BORDER_IN-BORDER_W/2):.2f}" fill="none" stroke="{hexc(RUST)}" stroke-width="{100*BORDER_W:.1f}"/>
   <path d="{ring}" fill="{hexc(AMBER)}"/>
   <circle cx="{100*DOT[0]:.1f}" cy="{100*DOT[1]:.1f}" r="{100*DOT[2]:.1f}" fill="{hexc(CYAN)}"/>
+  <path d="{two}" fill="none" stroke="{hexc(RUST_BRIGHT)}" stroke-width="{200*TWO_W:.1f}" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 '''
 
@@ -183,11 +214,11 @@ def main():
     pngs = [(s, png(rendered[s], s)) for s in sizes]
     # PNG only for 256 (as Windows' own icons do); DIB below, for older readers such as GDI+.
     entries = [(s, blob if s >= 256 else dib(rendered[s], s)) for s, blob in pngs]
-    with open(os.path.join(HERE, 'condemned.ico'), 'wb') as f:
+    with open(os.path.join(HERE, 'condemned2.ico'), 'wb') as f:
         f.write(ico(entries))
     with open(os.path.join(HERE, 'condemned2-256.png'), 'wb') as f:
         f.write(dict(pngs)[256])
-    for path in (os.path.join(HERE, 'condemned.svg'), os.path.join(REPO, 'launcher', 'web', 'favicon.svg')):
+    for path in (os.path.join(HERE, 'condemned2.svg'), os.path.join(REPO, 'launcher', 'web', 'favicon.svg')):
         with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(svg())
     pixels = b''.join(rendered[64])
