@@ -834,6 +834,41 @@ if(TARGET Condemned2)
         SKIP_RETURN_CODE 77
         TIMEOUT 240
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
+    # First level drawn (Phase 2): the menu path to Rock Bottom (Start at the title, then A
+    # through Single Player, the profile/difficulty prompts and Start Mission), and at swap
+    # 11500 (about 198 s) the level's frame is checked. Measured on an RTX 5090: about 19,000
+    # distinct colours and 68% lit on D3D12 and Vulkan; the thresholds keep a wide margin but
+    # fail a black world (the title screen alone is far below 40% lit). Fresh save and config
+    # folders under the build tree for each run (the level_fresh fixture).
+    set(CONDEMNED2_LEVEL_PRESSES --press START@127 --press A@134 --press A@139 --press A@146
+        --press A@153 --press A@160 --press A@167)
+    set(CONDEMNED2_LEVEL_CHECK --check-frame 11500 --check-min-colours 8000 --check-min-lit 40)
+    set(CONDEMNED2_LEVEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_level")
+    # The fixture empties the folder and writes the Vulkan run's graphics.ini (Backend = vulkan;
+    # the runner fills in the other keys with their defaults).
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test_level_reset.cmake"
+        "file(REMOVE_RECURSE \"${CONDEMNED2_LEVEL_DIR}\")\n"
+        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_vulkan/graphics.ini\" \"Backend = vulkan\\n\")\n")
+    add_test(NAME level_reset COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/test_level_reset.cmake")
+    set_tests_properties(level_reset PROPERTIES FIXTURES_SETUP level_fresh)
+    add_test(NAME level_renders
+        COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
+                --save-dir "${CONDEMNED2_LEVEL_DIR}/save_d3d12" --config-dir "${CONDEMNED2_LEVEL_DIR}/config_d3d12"
+                --log "${CMAKE_CURRENT_BINARY_DIR}/test_level.log" --timeout 260
+                ${CONDEMNED2_LEVEL_CHECK} --mute --no-pause-unfocused ${CONDEMNED2_LEVEL_PRESSES})
+    # The same on Vulkan (the backend comes from the config folder's graphics.ini).
+    add_test(NAME level_renders_vulkan
+        COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
+                --save-dir "${CONDEMNED2_LEVEL_DIR}/save_vulkan" --config-dir "${CONDEMNED2_LEVEL_DIR}/config_vulkan"
+                --log "${CMAKE_CURRENT_BINARY_DIR}/test_level_vulkan.log" --timeout 260
+                ${CONDEMNED2_LEVEL_CHECK} --mute --no-pause-unfocused ${CONDEMNED2_LEVEL_PRESSES})
+    set_tests_properties(level_renders level_renders_vulkan PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 330
+        FIXTURES_REQUIRED level_fresh
+        RUN_SERIAL TRUE
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
 
 # Dynamic-range presets (audio/dynamic_range.h): portable, no game data needed.

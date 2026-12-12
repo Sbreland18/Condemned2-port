@@ -24,6 +24,8 @@
 //                      an upscaler runs or with --jitter (docs/phase4-modern.md)
 //   --check-frame N    at VdSwap N read back the presented frame and exit: 0 if it looks rendered
 //                      (enough distinct colours and lit pixels, see CheckFrame), 6 if not
+//   --check-min-colours N  --check-frame's distinct-colour threshold (default 1000)
+//   --check-min-lit P  --check-frame's lit-pixel threshold, in percent (default 1.5)
 //   --capture-output PREFIX@S1,S2,...  write the back buffer as presented (HDR10: PQ / Rec.2020)
 //                      to PREFIX-S.bbuf at S seconds after the window opens (tools/bbuf.py reads it)
 //   --test-achievement ID@S[,ID@S...]  unlock achievement ID at S seconds after the window
@@ -76,10 +78,15 @@ namespace
     // Render test (ctest title_screen_renders): the frame must not be blank or flat. Condemned 2's
     // title screen is a white logo and one line of text on black (1383 distinct colours, 2.9% lit
     // pixels; a black frame has 110 and 0.0%), so the thresholds sit between the two.
+    // --check-frame thresholds: distinct colours, and the fraction of pixels with any channel
+    // above 16/255 (--check-min-colours / --check-min-lit; the level test sets its own).
+    size_t g_check_min_colours = 1000;
+    double g_check_min_lit = 0.015;
+
     [[noreturn]] void CheckFrame(Rhi::Device& device, Rhi::Texture* frame, uint64_t swap)
     {
-        constexpr size_t kMinColours = 1000;
-        constexpr double kMinLit = 0.015; // fraction of pixels with any channel above 16/255
+        const size_t kMinColours = g_check_min_colours;
+        const double kMinLit = g_check_min_lit;
         std::vector<uint8_t> rgba;
         if (frame == nullptr || !device.ReadTexture(*frame, rgba) || rgba.empty())
         {
@@ -240,6 +247,10 @@ int main(int argc, char** argv)
         }
         else if (strcmp(argv[i], "--check-frame") == 0 && i + 1 < argc)
             check_frame = strtoull(argv[i + 1], nullptr, 10), consumed = 2;
+        else if (strcmp(argv[i], "--check-min-colours") == 0 && i + 1 < argc)
+            g_check_min_colours = size_t(strtoull(argv[i + 1], nullptr, 10)), consumed = 2;
+        else if (strcmp(argv[i], "--check-min-lit") == 0 && i + 1 < argc)
+            g_check_min_lit = strtod(argv[i + 1], nullptr) / 100.0, consumed = 2;
         else if (strcmp(argv[i], "--dump-textures") == 0 && i + 1 < argc)
             texture_dump_dir = argv[i + 1], consumed = 2;
         else if (strcmp(argv[i], "--simulate-gpu") == 0 && i + 1 < argc)
