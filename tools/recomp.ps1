@@ -18,12 +18,15 @@ if (Test-Path $out) { Get-ChildItem -LiteralPath $out -File | Remove-Item -Force
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Push-Location (Join-Path $root 'tools')
-# Windows PowerShell 5.1 writes *> as UTF-16 (the Python report tools then see nothing) and,
-# under ErrorActionPreference Stop, turns native stderr into errors. cmd's redirect writes bytes.
+# Windows PowerShell 5.1 writes *> as UTF-16, which the Python report tools cannot read, and
+# under 'Stop' it turns native stderr lines into errors. Pipe through Out-File as ASCII instead
+# (cmd /c quoting breaks on a repo path with spaces).
 $exe = Join-Path $bld 'XenonRecomp\XenonRecomp.exe'
-# The extra outer quotes survive cmd /c stripping its first and last quote.
-cmd /c "`"`"$exe`" `"$(Join-Path $root 'tools\config.toml')`" `"$(Join-Path $root 'tools\XenonRecomp\XenonUtils\ppc_context.h')`" > `"$log`" 2>&1`""
+$ErrorActionPreference = 'Continue'
+& $exe (Join-Path $root 'tools\config.toml') (Join-Path $root 'tools\XenonRecomp\XenonUtils\ppc_context.h') 2>&1 |
+    ForEach-Object { "$_" } | Out-File -Encoding ascii $log
 $code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
 Pop-Location
 
 $lines = Get-Content $log | Where-Object { $_ -notmatch '^Recompiling functions' }
