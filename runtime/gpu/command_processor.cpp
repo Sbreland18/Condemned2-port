@@ -158,6 +158,33 @@ void CommandProcessor::ExecutePacket(uint32_t opcode, const uint32_t* data, uint
     }
 }
 
+// A Xenos program starts with its control flow: pairs of 48-bit CF instructions packed in
+// three dwords (Xenia ucode.h UnpackControlFlowInstructions: A = dw0 | (dw1 & 0xFFFF) << 32,
+// B = dw1 >> 16 | dw2 << 16; opcode in bits 44-47, EXEC address in bits 0-11 counted in
+// three-dword units). Xenia (shader_translator.cc) bounds the CF program by the lowest EXEC
+// address. A program whose first CF pair is two NOPs and which has no EXEC that points past
+// its own pair executes no ALU or fetch instruction, so it exports nothing: no position, no
+// parameters. Xenia leaves the outputs zero, W = 0, and every primitive is clipped.
+static bool HasNoExec(const uint32_t* dw, uint32_t dwords)
+{
+    if (dwords < 3 || dw[0] != 0 || dw[1] != 0 || dw[2] != 0)
+        return false;
+    const uint32_t pairs = dwords / 3;
+    for (uint32_t i = 0; i < pairs; i++)
+    {
+        const uint64_t cf[2] = {dw[i * 3] | (uint64_t(dw[i * 3 + 1] & 0xFFFF) << 32),
+                                (dw[i * 3 + 1] >> 16) | (uint64_t(dw[i * 3 + 2]) << 16)};
+        for (const uint64_t c : cf)
+        {
+            const uint32_t op = uint32_t(c >> 44) & 0xF, address = uint32_t(c) & 0xFFF;
+            const bool exec = (op >= 1 && op <= 6) || op == 13 || op == 14;
+            if (exec && address > i && address < pairs)
+                return false;
+        }
+    }
+    return true;
+}
+
 void CommandProcessor::LoadShader(bool pixel, const uint32_t* microcode, uint32_t dwords, uint32_t source)
 {
     const uint64_t hash = HashDwords(microcode, dwords);
@@ -169,6 +196,7 @@ void CommandProcessor::LoadShader(bool pixel, const uint32_t* microcode, uint32_
         s.dwords = dwords;
         s.pixel = pixel;
         s.microcode.assign(microcode, microcode + dwords);
+        s.no_exec = !pixel && HasNoExec(microcode, dwords);
         if (auto c = m_containers_by_microcode.find(hash); c != m_containers_by_microcode.end())
             s.container = c->second;
         char container[32];
@@ -178,8 +206,17 @@ void CommandProcessor::LoadShader(bool pixel, const uint32_t* microcode, uint32_
             snprintf(container, sizeof(container), "not in xex");
         LOG_GPU(INFO, "New %s shader %016llX: %u dwords from %s, container %s", pixel ? "pixel" : "vertex",
                 static_cast<unsigned long long>(hash), dwords, source != 0 ? "guest memory" : "the packet", container);
+        if (s.no_exec)
+            LOG_GPU(INFO, "Vertex shader %016llX has no control-flow EXEC (first CF pair is NOP, NOP): its draws export nothing and are skipped",
+                    static_cast<unsigned long long>(hash));
     }
-    (pixel ? m_ps : m_vs) = hash;
+    if (pixel)
+        m_ps = hash;
+    else
+    {
+        m_vs = hash;
+        m_vs_no_exec = it->second.no_exec;
+    }
 }
 
 void CommandProcessor::PrefetchShader(bool pixel, uint32_t guest, uint32_t dwords)
@@ -248,6 +285,17 @@ void CommandProcessor::Draw(uint32_t opcode, const uint32_t* data, uint32_t coun
     // the pixel shader register that receives the pixel position.
     const CompiledShader* vs = nullptr;
     const CompiledShader* ps = nullptr;
+    if (m_vs_no_exec)
+    {
+        // VERIFIED_NOOP: the vertex program runs no EXEC (HasNoExec), so it exports no position
+        // and Xenia's translation leaves W = 0: every primitive is clipped and the draw writes
+        // nothing. Seen in Condemned 2 for two IM_LOAD_IMMEDIATE programs (AE1A56E9594A32A2,
+        // B429F5F857FD39C6: 72 dwords, dwords 0-8 zero, four vfetches at dwords 9-20).
+        if (m_no_exec_draws++ == 0)
+            LOG_GPU(INFO, "Skipping draws with vertex shader %016llX: no EXEC, nothing exported", static_cast<unsigned long long>(m_vs));
+        m_draw_in_frame++;
+        return;
+    }
     if (m_device != nullptr && m_vs != 0 && m_ps != 0)
     {
         const uint32_t program = Video::ReadRegister(Reg::SQ_PROGRAM_CNTL);

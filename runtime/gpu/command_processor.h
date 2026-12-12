@@ -144,6 +144,7 @@ public:
         uint32_t dwords = 0;
         bool pixel = false;
         uint32_t container = 0;      // guest address of the matching xex container, 0 if none
+        bool no_exec = false;        // vertex program with no control-flow EXEC (see HasNoExec)
         std::vector<uint32_t> microcode;
     };
 
@@ -312,6 +313,8 @@ private:
     std::map<uint64_t, uint32_t> m_containers_by_microcode; // microcode hash -> container address
     std::map<uint64_t, Shader> m_shaders;                   // microcode hash -> shader
     uint64_t m_vs = 0, m_ps = 0;                            // currently loaded shaders
+    bool m_vs_no_exec = false;                              // m_vs has no EXEC: its draws are skipped
+    uint64_t m_no_exec_draws = 0;
     FrameStats m_frame, m_last_logged;
     uint64_t m_frames = 0;
     uint32_t m_summaries = 0;
