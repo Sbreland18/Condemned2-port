@@ -26,6 +26,10 @@ The 82 undecodable words start at 0x828C8FB0: data after the import thunks, not 
    `b` jumps over is dead (unreachable `li r3,0` before a shared `blr`, 4 functions).
 5. **c67a8d4** That short gap must hold no branch: paired this-adjust thunks (`addi r3,r3,-N; b f`,
    reached only through vtables at 0x825A5198, 0x82640D48, 0x8276BA80) stay their own functions.
+6. **27e7a30** (Phase 2) Jump tables switch on the register's low 32 bits. `rlwinm` computes
+   `rotl64(x | x << 32)` & mask, so the upper half can be set; with `switch (u64)` and
+   `default: __builtin_unreachable()` clang jumped off the table (sub_8222F860 at 0x8222F88C, the
+   first-run Video Options "Continue").
 
 ## Audit: code addresses stored in data (`tools/find_data_code_refs.py`)
 192 distinct hits (first run included .reloc; the tool now skips it): 150 `.rdata` exception scope
