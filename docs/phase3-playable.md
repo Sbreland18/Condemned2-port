@@ -281,3 +281,43 @@ entries in `Yeti.gamedb` or the code).
 - Tested with one player only. Joining (a second instance) needs `XNetQosLookup` and is untested.
 - Other modes and maps have not been tried.
 - The noisy rectangle at the top left of the menus (open item) shows on the System Link screens too.
+
+## Milestone 8: Multiplayer Menu without Xbox LIVE
+**What:** at the owner's request, with `SystemLinkOffline = on` (the default) the Multiplayer Menu has one entry,
+in its first row: **System Link (offline)**, which opens System Link. Xbox LIVE is gone, so nobody can pick it.
+Off restores the original two-entry menu.
+
+**How (`patches/multiplayer_menu.cpp`; its header quotes the code):** no game file is changed on disk.
+- The menu is a Scaleform (Flash) movie inside `interface\common.bndl`: ActionScript 2 class `CMultiMenu`,
+  built on the shared `Control.CMenu`. CMenu moves `m_nFocusIndex` over `m_FrameLabels.length` (wrapping) and
+  shows `m_FrameLabels[index]`. On Xbox, `CMultiMenu.Init` sets `m_FrameLabels = new Array("systemlink",
+  "xboxlive")`. Row 1 is `Host_txt` (`#IDS_XBOX_LIVE`), row 2 `Join_txt` (`#IDS_SYSTEM_LINK`).
+- Five same-size bytecode edits, made in memory when the archive reader (`sub_82214CD8`) hands out the
+  decompressed chunk that holds the class:
+  - Init: `m_FrameLabels = new Array("xboxlive")`, one entry, the row-1 frame. The edit keeps the action's
+    size by pushing the constants as 16-bit references, so the stack stays balanced.
+  - RespondToInput, focus 0: the System Link tooltip instead of Xbox LIVE's, and row 2's texts at alpha 0.
+  - HandleKeyDown, A at focus 0: the branch to the Xbox LIVE query jumps to the System Link action instead.
+- The movie is recognised by its code, not by its file: the edits apply only to a stretch that starts with
+  CMultiMenu's constant pool (the class name is its constant 1). The stretch must be 2,585 bytes long and
+  hash (FNV-1a 64) to the owner's copy. Any other build, language package or mod is left alone, with one
+  warning in the log.
+- The label: `sub_821C3C58` is the movie text translator (a `#ID` key → the string database). For
+  `#IDS_XBOX_LIVE` and `#IDS_SYSTEM_LINK`, the hook returns the game's own System Link text plus
+  " (offline)". The System Link screens' titles, which use the same key, read the same.
+
+**Verified** (RTX 5090 PC, the owner's dump, D3D12, default config, `build\p16\sheet.png`):
+- Presses: `START@127 A@134 A@139 DOWN@150:0.3 A@154`, then `DOWN@165 UP@170 A@176 B@186 A@196 DOWN@205 A@209`.
+- The Multiplayer Menu shows one row, "System Link (offline)", with the cursor on it and the tooltip "Connect
+  to another Xbox 360 console". The label fits the row. DOWN and UP leave the cursor where it is.
+- A opens System Link (titled "System Link (offline)"): Join Match / Create Match. B returns to the
+  Multiplayer Menu. A, DOWN, A opens the Deathmatch settings (Burnback Alley, Max Players 8).
+- Log: "Multiplayer menu: one entry, System Link (offline) in the first row (CMultiMenu, 5 edits)" at load and
+  the label line once; 0 stubs.
+- Off (`build\p17`, `SystemLinkOffline = off`): the original menu (Xbox LIVE, System Link), no patch lines.
+- Builds: 0 warnings; ctest passes on both builds.
+
+**Limits:**
+- The label is the game's own System Link text plus the English " (offline)" in every language.
+- A first try left one extra value on the ActionScript stack, and the menu then ignored every key; the
+  balanced edit fixed it. Any later edit to these movies must keep the stack balanced.
