@@ -17,3 +17,9 @@ Downloaded dump lives in `source\god\` on the dev PC (`C:\Users\sbrel\Documents\
 
 ## Phase 0 target
 Base `default.xex` (no Title Update supplied).
+
+## Build trees after ee2f38a (indirect_call.h in the recomp PCH)
+CMake rewrote `Condemned2Recomp.dir/cmake_pch.hxx` without changing its mtime, so an existing
+build tree reused the stale PCH and rebuilt 0 of the generated TUs. After pulling ee2f38a or later,
+touch that file or reconfigure into a fresh tree (this includes the launcher's build folder). Later
+edits to `indirect_call.h` are tracked by the PCH's own dependency file.

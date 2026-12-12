@@ -108,6 +108,7 @@ namespace
         uint8_t type = 0;
         uint32_t guest_addr = 0;
         bool signaled = false;  // guarded by g_dispatch
+        uint32_t stamp = 0;     // adopted objects: the serial written to the header (see Adopt)
         virtual ~Object() = default;
     };
 
@@ -215,7 +216,26 @@ namespace
         return it == g_handles.end() ? nullptr : it->second;
     }
 
-    // Object for a guest body pointer; game-initialised events are adopted on first use.
+    // Objects the game initialises in its own memory are adopted on first use and stamped as
+    // Xenia does (XObject::GetNativeObject): the header's wait-list words become
+    // { serial, kAdoptedSignature }. Memory the game frees and re-initialises (its inline
+    // KeInitializeEvent rewrites the header and wait list) loses the stamp, so the next use
+    // adopts the new object from the header instead of reusing the old host state (an old
+    // signaled event would satisfy a wait on the new one at once).
+    constexpr uint32_t kAdoptedSignature = 0x58454E00; // 'XEN\0', Xenia's kXObjSignature
+    uint32_t g_next_stamp = 1; // g_table_mutex
+
+    // Caller holds g_table_mutex.
+    void Adopt(uint32_t ptr, const std::shared_ptr<Object>& o)
+    {
+        o->stamp = g_next_stamp++;
+        GuestMemory::Write32(ptr + 8, o->stamp);
+        GuestMemory::Write32(ptr + 12, kAdoptedSignature);
+        g_by_guest[ptr] = o;
+    }
+
+    // Object for a guest body pointer; game-initialised events and semaphores are adopted on
+    // first use (and again after the game re-initialises the memory, see Adopt).
     std::shared_ptr<Object> FromPointer(uint32_t ptr)
     {
         if (ptr == 0)
@@ -223,7 +243,14 @@ namespace
         std::lock_guard lock(g_table_mutex);
         auto it = g_by_guest.find(ptr);
         if (it != g_by_guest.end())
-            return it->second;
+        {
+            const Object& o = *it->second;
+            if (o.stamp == 0 ||
+                (GuestMemory::Read32(ptr + 8) == o.stamp && GuestMemory::Read32(ptr + 12) == kAdoptedSignature))
+                return it->second;
+            LOG_KERNEL(TRACE, "Object at 0x%08X was re-initialised by the title (type %u -> %u): adopting it again", ptr,
+                       o.type, GuestMemory::Base()[ptr]);
+        }
         const uint8_t type = GuestMemory::Base()[ptr];
         if (type == kTypeSemaphore)
         {
@@ -233,12 +260,13 @@ namespace
             sem->guest_addr = ptr;
             sem->count = int32_t(GuestMemory::Read32(ptr + 4));
             sem->limit = int32_t(GuestMemory::Read32(ptr + 0x10));
-            g_by_guest.emplace(ptr, sem);
+            Adopt(ptr, sem);
             return sem;
         }
         if (type != kTypeNotificationEvent && type != kTypeSynchronizationEvent)
         {
             LOG_KERNEL(WARN, "Object at 0x%08X has dispatcher type %u: not supported yet", ptr, type);
+            g_by_guest.erase(ptr); // a stale adoption of earlier contents
             return nullptr;
         }
         auto ev = std::make_shared<Event>();
@@ -246,7 +274,7 @@ namespace
         ev->guest_addr = ptr;
         ev->manual_reset = type == kTypeNotificationEvent;
         ev->signaled = GuestMemory::Read32(ptr + 4) != 0;
-        g_by_guest.emplace(ptr, ev);
+        Adopt(ptr, ev);
         return ev;
     }
 
@@ -776,7 +804,7 @@ PPC_FUNC(__imp__KeInitializeSemaphore)
     }
     {
         std::lock_guard lock(g_table_mutex);
-        g_by_guest[ptr] = sem;
+        Adopt(ptr, sem);
     }
     LOG_KERNEL(TRACE, "KeInitializeSemaphore 0x%08X count %d limit %d (lr=%08X)", ptr, sem->count, sem->limit,
                uint32_t(ctx.lr));
