@@ -18,6 +18,7 @@
 
 #include <ppc_context.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <filesystem>
@@ -131,6 +132,31 @@ PPC_FUNC(__imp__XamUserGetXUID)
     const bool found = user == 0 && (kProfileType & mask) != 0;
     GuestMemory::Write64(out, found ? kXuid : 0);
     ctx.r3.u64 = found ? Xam::X_E_SUCCESS : Xam::X_E_NO_SUCH_USER;
+}
+
+// XamUserGetSigninInfo(user, flags, X_USER_SIGNIN_INFO* info) -> HRESULT, as Xenia: the
+// 40-byte info (+0x00 XUID u64, +0x08 unknown, +0x0C signin state, +0x10/+0x14 unknown, +0x18
+// name, 16 chars) is zeroed, then filled for user 0; other users X_E_NO_SUCH_USER. Condemned 2
+// calls it for user 0 from 0x8283CE3C (lr 8283CE40) once the first level starts.
+PPC_FUNC(__imp__XamUserGetSigninInfo)
+{
+    IMPORT_ENTER(XamUserGetSigninInfo);
+    const uint32_t user = ctx.r3.u32, info = ctx.r5.u32;
+    if (info == 0)
+    {
+        ctx.r3.u64 = Xam::X_E_INVALIDARG;
+        return;
+    }
+    memset(base + info, 0, 40);
+    if (user != 0)
+    {
+        ctx.r3.u64 = Xam::X_E_NO_SUCH_USER;
+        return;
+    }
+    GuestMemory::Write64(info, kXuid);
+    GuestMemory::Write32(info + 0x0C, 1); // signed in locally, as XamUserGetSigninState
+    memcpy(base + info + 0x18, kName, std::min<size_t>(strlen(kName), 15));
+    ctx.r3.u64 = Xam::X_E_SUCCESS;
 }
 
 // XamUserGetName(user, char* buffer, buffer_length) -> X_RESULT
