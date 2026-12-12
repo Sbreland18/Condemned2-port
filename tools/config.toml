@@ -1,0 +1,55 @@
+# XenonRecomp config for Condemned 2: Bloodshot (534507EF), base default.xex v0.0.0.1.
+# Paths are relative to this file. Every address below was found in Condemned 2's own image
+# (docs/phase0.md); none is carried over from Condemned.
+
+[main]
+file_path = "../source/default_unpacked.xex"   # local only, git-ignored (SHA-256 E56BC008...DEDAA)
+# No title update for this game (phase0.md), so no patch_file_path / patched_file_path.
+out_directory_path = "../recomp/generated"     # local only, git-ignored
+switch_table_file_path = "switch_tables.toml"  # XenonAnalyse output, 455 tables
+
+# Optimizations stay OFF until a recompilation runs correctly (README advice).
+# skip_lr = true
+# skip_msr = true
+# ctr_as_local = true
+# xer_as_local = true
+# reserved_as_local = true
+# cr_as_local = true
+# non_argument_as_local = true
+# non_volatile_as_local = true
+
+# Register save/restore helpers: tools/find_helpers.py, each VERIFIED (complete instruction
+# sequence present). The VMX helpers exist in two copies (0x8281F3A0/F434/F638/F6CC and a
+# second set at 0x8281F5A4/F6CC/F83C); the copies listed here are the ones whose full sequence
+# matched first for each name.
+savegprlr_14_address = 0x8255B5A0   # std r14,-0x98(r1) ... std r31,-0x10(r1); stw r12,-8(r1); blr
+restgprlr_14_address = 0x8255B5F0   # ld r14,-0x98(r1) ... ld r31; lwz r12,-8(r1); mtlr r12; blr
+savefpr_14_address   = 0x8255D930   # stfd f14,-0x90(r12) ... stfd f31,-8(r12); blr
+restfpr_14_address   = 0x8255D97C   # lfd  f14,-0x90(r12) ... lfd  f31,-8(r12); blr
+savevmx_14_address   = 0x8281F3A0   # li r11,-0x120; stvx v14,r11,r12 ... v31; blr
+restvmx_14_address   = 0x8281F638   # li r11,-0x120; lvx  v14,r11,r12 ... v31; blr
+savevmx_64_address   = 0x8281F434   # li r11,-0x400; stvx128 v64,r11,r12 ... v127; blr
+restvmx_64_address   = 0x8281F6CC   # li r11,-0x400; lvx128  v64,r11,r12 ... v127; blr
+
+# setjmp / longjmp: NOT SET YET. tools/pdata_scan.py found one setjmp-shaped store run
+# (stfd f14,0(r3); stfd f15,8(r3)) at 0x8281FC5C with no .pdata entry, and an RtlUnwind
+# (xboxkrnl 0x147) call at 0x8281FC20 just before it. No lfd f14,0(r3) longjmp pattern exists.
+# Both are pinned only after the first recompile's disassembly of 0x8281FB00-0x8281FD00.
+# longjmp_address = TBD
+# setjmp_address  = TBD
+
+# .text has no zero runs of 64 bytes or more (pdata_scan.py), so only the 4-byte padding entry.
+# .pdata: 28,878 entries, 0 all-zero, 66 exception-flagged. Each flagged function is preceded
+# by 8 bytes [handler][handler data]. The handler values below occur in .text exactly as often
+# as they are used as handlers (55/55, 7/7, 1/1), so they never stand for real instructions.
+# Three flagged functions have no handler word before them (0x9181FFF8 = stw r12,-8(r1),
+# 0xDBECFFF8, 0x13EB61CF: the previous function's tail), so they get no entry.
+invalid_instructions = [
+    { data = 0x00000000, size = 4 }, # padding
+    { data = 0x828C836C, size = 8 }, # import-thunk area handler (55 functions); presumably __C_specific_handler
+    { data = 0x8281EDC8, size = 8 }, # in-image handler (7 functions)
+    { data = 0x82821880, size = 8 }, # in-image handler next to the RtlUnwind caller 0x82821810 (1 function)
+]
+
+# Manual function boundaries: none yet (tools/find_split_functions.py after the first run).
+# functions = []
