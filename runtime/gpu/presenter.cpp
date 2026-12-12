@@ -282,7 +282,7 @@ bool Presenter::PumpEvents(const std::function<void(const SDL_Event&)>& on_event
     {
         const uint64_t presented = m_presented.load();
         char title[128];
-        snprintf(title, sizeof(title), "Condemned - %llu frames, %.1f fps (%s)", static_cast<unsigned long long>(presented),
+        snprintf(title, sizeof(title), "Condemned 2 - %llu frames, %.1f fps (%s)", static_cast<unsigned long long>(presented),
                  double(presented - m_title_presented) * double(SDL_NS_PER_SECOND) / double(now - m_title_time_ns),
                  m_device->AdapterName().c_str());
         SDL_SetWindowTitle(m_window, title);

@@ -479,7 +479,7 @@ namespace
             ID3D12Device* queue_device = m_sl_device != nullptr ? m_sl_device.Get() : m_device.Get();
             if (!Check(queue_device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&m_queue)), "CreateCommandQueue"))
                 return false;
-            m_queue->SetName(L"Condemned direct queue");
+            m_queue->SetName(L"Condemned 2 direct queue");
             CreateFrameTimer(); // optional: GpuFrameMs then reports 0
 
             ChooseOutputFormat();

@@ -2302,7 +2302,7 @@ namespace
 
             VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
             app.pApplicationName = "Condemned 2";
-            app.pEngineName = "Condemned port";
+            app.pEngineName = "Condemned 2 port";
             app.apiVersion = api_version;
             VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
             ci.pApplicationInfo = &app;

@@ -260,7 +260,7 @@ int main(int argc, char** argv)
     }
 
     uint32_t entry = 0;
-    if (const int code = Runner::Load(argc, argv, "Condemned (windowed)", 0, &entry); code != 0)
+    if (const int code = Runner::Load(argc, argv, "Condemned 2 (windowed)", 0, &entry); code != 0)
         return code;
 
     SDL_SetMainReady();
