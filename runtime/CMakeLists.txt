@@ -769,21 +769,21 @@ else()
 endif()
 
 # Boot tests (Phase 1 definition of done). They run the real title, so they need the local
-# game data (source/default_unpacked.xex and source/extracted, never committed); without it
+# game data (source/default_unpacked.xex and source/game, never committed); without it
 # the runner exits with 77 and ctest reports the tests as skipped.
 set(CONDEMNED2_XEX "${CONDEMNED2_DATA_DIR}/default_unpacked.xex")
-set(CONDEMNED2_GAME_DIR "${CONDEMNED2_DATA_DIR}/extracted")
+set(CONDEMNED2_GAME_DIR "${CONDEMNED2_DATA_DIR}/game") # tools/gdf_extract.py output (docs/phase0.md)
 set(CONDEMNED2_TEST_SAVE_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_save")
 
 if(CONDEMNED2_GAME_CODE)
-    # The title reaches its per-frame main loop (0x82179B14) and presents 300 frames.
+    # The title reaches its per-frame main loop and presents 300 frames.
     add_test(NAME boot_reaches_main_loop
         COMMAND Condemned2Headless "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_boot_main_loop.log"
                 --timeout 40 --exit-after-swaps 300)
-    # The front end runs: after the intro movies (segalogo, wblogo, monolithbumper: about 24 s)
-    # its attract mode opens AttractVideo.wmv (the front-end config's AttractVideoScene, read in
-    # sub_828EA8D0), about 20 s after the last intro: about 45 s in.
+    # The front end runs. PHASE 1 TODO (Condemned 2): the milestone below is Condemned's
+    # (its attract mode opening AttractVideo.wmv); re-derive the first front-end asset from a
+    # Condemned 2 boot log before relying on this test.
     add_test(NAME boot_reaches_front_end
         COMMAND Condemned2Headless "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_boot_front_end.log"

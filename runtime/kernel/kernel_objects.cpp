@@ -737,7 +737,7 @@ static uint32_t ReleaseSemaphoreObject(Semaphore& sem, int32_t release, const ch
     if (release <= 0 || int64_t(sem.count) + release > sem.limit)
         LOG_KERNEL(WARN, "%s: release %d on 0x%08X (count %d, limit %d) passes the limit (lr=%08X)", fn, release,
                    sem.guest_addr, sem.count, sem.limit, lr);
-    sem.count = int32_t(std::min<int64_t>(int64_t(sem.count) + std::max(release, 0), sem.limit));
+    sem.count = int32_t(std::min<int64_t>(int64_t(sem.count) + std::max<int32_t>(release, 0), sem.limit));
     WriteState(sem);
     g_dispatch_cv.notify_all();
     return uint32_t(previous);
