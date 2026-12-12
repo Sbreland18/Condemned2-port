@@ -38,6 +38,12 @@ def main():
             if fn.endswith(".cpp"):
                 src = open(os.path.join(sys.argv[4], fn)).read()
                 implemented.update(re.findall(r"PPC_FUNC\(__imp__(\w+)\)", src))
+                # Macros that define imports, e.g. #define CONDEMNED2_VIDEO_NOOP(Name, result)
+                # whose body has PPC_FUNC(__imp__##Name): count each use MACRO(Name, ...).
+                defs = re.findall(r"#define\s+(\w+)\(\s*(\w+)[^)]*\)((?:.*\\\n)*.*)", src)
+                for macro, param, body in defs:
+                    if "__imp__##" + param in body:
+                        implemented.update(re.findall(r"^\s*%s\(\s*(\w+)" % macro, src, re.M))
     d, hdrs, img, base = fh.load(xex)
     lines = []
     counts = {}
