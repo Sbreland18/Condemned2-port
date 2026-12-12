@@ -31,12 +31,17 @@ restvmx_14_address   = 0x8281F638   # li r11,-0x120; lvx  v14,r11,r12 ... v31; b
 savevmx_64_address   = 0x8281F434   # li r11,-0x400; stvx128 v64,r11,r12 ... v127; blr
 restvmx_64_address   = 0x8281F6CC   # li r11,-0x400; lvx128  v64,r11,r12 ... v127; blr
 
-# setjmp / longjmp: NOT SET YET. tools/pdata_scan.py found one setjmp-shaped store run
-# (stfd f14,0(r3); stfd f15,8(r3)) at 0x8281FC5C with no .pdata entry, and an RtlUnwind
-# (xboxkrnl 0x147) call at 0x8281FC20 just before it. No lfd f14,0(r3) longjmp pattern exists.
-# Both are pinned only after the first recompile's disassembly of 0x8281FB00-0x8281FD00.
-# longjmp_address = TBD
-# setjmp_address  = TBD
+# longjmp: sub_8281F920. mflr r0; stwu r1,-80(r1); ... lwz r0,312(r3) picks the RtlUnwind path
+# (loc_8281FC0C: bl 0x828C867C, the xboxkrnl 0x147 RtlUnwind thunk, from 0x8281FC20) when the
+# jmp_buf's word 312 is set; otherwise it reloads f14-f31 (+0..+136), r13-r31 (+152..+296),
+# v64-v127 (+320..), CR (+304), LR (+308) and r1 (+144) through r7 (= jmp_buf), and returns
+# val (1 if val == 0). It reloads through r7, not r3, so pdata_scan's lfd f14,0(r3) search missed it.
+longjmp_address = 0x8281F920
+# setjmp: sub_8281FC40. Optional hook first (lis r4,-32105; lwz r0,9836(r4) = word 0x8296266C;
+# cmpwi r0,0; mtctr r0; bnectr), then mflr r0; mfcr r4; stores exactly the layout longjmp
+# reloads (stfd f14,0(r3)...; stw r0,308(r3); stw r4,304(r3); std r1,144(r3)); li r0,0;
+# stw r0,312(r3); li r3,0; blr.
+setjmp_address = 0x8281FC40
 
 # .text has no zero runs of 64 bytes or more (pdata_scan.py), so only the 4-byte padding entry.
 # .pdata: 28,878 entries, 0 all-zero, 66 exception-flagged. Each flagged function is preceded
