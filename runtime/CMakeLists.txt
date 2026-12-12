@@ -60,6 +60,8 @@ add_library(Condemned2Kernel STATIC
     kernel/imports.cpp
     kernel/kernel_audio.cpp
     kernel/kernel_core.cpp
+    kernel/kernel_exceptions.cpp
+    kernel/kernel_net.cpp
     kernel/kernel_crypto.cpp
     kernel/kernel_input.cpp
     kernel/kernel_io.cpp

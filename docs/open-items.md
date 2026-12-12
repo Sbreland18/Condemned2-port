@@ -15,7 +15,7 @@
 | Draws (not clears) through another MSAA view of the same eDRAM row (surfaces 028200A0, 070201B8; colour-off point draws, VS 61722C) are drawn unscaled, logged once | Phase 2 | open | |
 | Depth resolves write the stencil byte as 0 | Phase 2 | open | |
 | Type-9 (LZX, XMemDecompress) archive decoder for host tools (shader prebuild, button prompts, `xui_mod.py`): clean-room decoder or libmspack (LGPL, owner approval) | Phase 2 | closed (clean-room, owner's choice) | `runtime/kernel/lzx_decoder.*`, `ArchExtract` (phase3-playable.md, milestone 5) |
-| `XMsgInProcessCall(0xFA, 0x0007001B)` unhandled and `update:` device unmapped (non-fatal) | Phase 1 | open, Phase 3 stub audit | |
+| `XMsgInProcessCall(0xFA, 0x0007001B)` unhandled and `update:` device unmapped (non-fatal) | Phase 1 | closed: dispatched to the XMP handler as Xenia; `update:` stays unmapped (no title update) | Phase 3 stub audit (phase3-playable.md, milestone 6) |
 | Default `graphics.ini` still writes child RT keys (`RtStaticCache` etc.) as on; parents are off, so no RT work runs. Tidy to off | Phase 2 | open | |
 | Multiplayer Menu panel shows a small noisy rectangle at its top left (render artefact; `build\p9\mp_sheet.png`) | Phase 3 | open | |
 | Mouse look: `MouseAim = direct` feeds `Kernel::TakeLookDelta`, which no hook reads yet (re-derive the aim hook) | Phase 3 | closed | `patches/mouse_aim.cpp` (phase3-playable.md, milestone 3) |

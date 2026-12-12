@@ -345,3 +345,20 @@ PPC_FUNC(__imp__KiApcNormalRoutineNop)
     (void)base;
     IMPORT_ENTER(KiApcNormalRoutineNop);
 }
+
+// NTSTATUS XexGetModuleHandle(const char* name, HANDLE* out) -> *out = 0 and
+// STATUS_DLL_NOT_FOUND. No guest module objects exist (xam and xboxkrnl are host code). Its
+// callers sub_82686D50 and sub_82686F90 ask only for "xam.xex" (0x82053914), and only when
+// XamGetSystemVersion >= 0x200A3200: `bl XexGetModuleHandle / cmpwi r3,0 / blt`, then
+// XexGetProcedureAddress(handle, 36 or 80) (a stub failing STATUS_NOT_IMPLEMENTED). On either
+// failure they keep their function pointer at 0 and skip the call. (Xenia returns
+// X_ERROR_NOT_FOUND, 0x490, for an unknown module; these callers test the sign, so the NTSTATUS
+// form makes them take the failure path at the first call.)
+PPC_FUNC(__imp__XexGetModuleHandle)
+{
+    (void)base;
+    IMPORT_ENTER(XexGetModuleHandle);
+    if (ctx.r4.u32 != 0)
+        GuestMemory::Write32(ctx.r4.u32, 0);
+    ctx.r3.u64 = 0xC0000135; // STATUS_DLL_NOT_FOUND
+}

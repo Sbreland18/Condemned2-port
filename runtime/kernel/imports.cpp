@@ -132,25 +132,23 @@ namespace
         {"XexGetProcedureAddress", STATUS_NOT_IMPLEMENTED},
         {"XexGetModuleSection", STATUS_NOT_FOUND},            // Xenia without resource info
         {"XeKeysGetKey", STATUS_UNSUCCESSFUL},
+        // No symbolic links in the VFS: the one creator, sub_82670460, tests `cmpwi r3,0 / bge`
+        // and logs through sub_82669C40 on failure; its counterpart sub_8266F718 deletes it.
+        {"ObCreateSymbolicLink", STATUS_NOT_IMPLEMENTED},
+        {"ObDeleteSymbolicLink", STATUS_NOT_IMPLEMENTED},
+        {"NtReadFileScatter", STATUS_NOT_IMPLEMENTED},        // no call site in the title
+        // VERIFIED_NOOP results of 0 (each one Xenia's value, with no output left unwritten):
+        // RtlImageXexHeaderField returns the field or 0 when absent; its one caller
+        // (sub_82179900) asks for 0x00020401 (default heap size), which this xex's header does
+        // not carry, and only when XexExecutableModuleHandle is set. DbgBreakPoint: no
+        // debugger.
+        {"RtlImageXexHeaderField", 0},
+        {"DbgBreakPoint", 0},
         // Winsock: no network. Calls returning a socket or SOCKET_ERROR fail; the BOOL and
         // event-handle calls return FALSE / WSA_INVALID_EVENT (0, the default).
-        {"NetDll_socket", SOCKET_ERROR},
-        {"NetDll_accept", SOCKET_ERROR},
-        {"NetDll_bind", SOCKET_ERROR},
-        {"NetDll_connect", SOCKET_ERROR},
-        {"NetDll_listen", SOCKET_ERROR},
-        {"NetDll_send", SOCKET_ERROR},
-        {"NetDll_sendto", SOCKET_ERROR},
-        {"NetDll_recv", SOCKET_ERROR},
-        {"NetDll_recvfrom", SOCKET_ERROR},
-        {"NetDll_select", SOCKET_ERROR},
-        {"NetDll_setsockopt", SOCKET_ERROR},
         {"NetDll_getsockopt", SOCKET_ERROR},
-        {"NetDll_getsockname", SOCKET_ERROR},
         {"NetDll_getpeername", SOCKET_ERROR},
-        {"NetDll_ioctlsocket", SOCKET_ERROR},
         {"NetDll_shutdown", SOCKET_ERROR},
-        {"NetDll_closesocket", SOCKET_ERROR},
         {"NetDll_WSASend", SOCKET_ERROR},
         {"NetDll_WSASendTo", SOCKET_ERROR},
         {"NetDll_WSARecv", SOCKET_ERROR},
@@ -160,19 +158,15 @@ namespace
         {"NetDll_WSACancelOverlappedIO", SOCKET_ERROR},
         // XNet calls that return an error code (0 = success) with outputs.
         {"NetDll_XNetCreateKey", WSAENETDOWN},
-        {"NetDll_XNetRegisterKey", WSAENETDOWN},
         {"NetDll_XNetUnregisterKey", WSAENETDOWN},
-        {"NetDll_XNetXnAddrToInAddr", WSAENETDOWN},
         {"NetDll_XNetServerToInAddr", WSAENETDOWN},
         {"NetDll_XNetTsAddrToInAddr", WSAENETDOWN},
         {"NetDll_XNetInAddrToXnAddr", WSAENETDOWN},
         {"NetDll_XNetInAddrToServer", WSAENETDOWN},
-        {"NetDll_XNetInAddrToString", WSAENETDOWN},
         {"NetDll_XNetUnregisterInAddr", WSAENETDOWN},
         {"NetDll_XNetXnAddrToMachineId", WSAENETDOWN},
         {"NetDll_XNetConnect", WSAENETDOWN},
         {"NetDll_XNetDnsLookup", WSAENETDOWN},
-        {"NetDll_XNetQosListen", X_ERROR_FUNCTION_FAILED},     // Xenia's value
         {"NetDll_XNetQosLookup", WSAENETDOWN},
         {"NetDll_XNetQosServiceLookup", WSAENETDOWN},
         {"NetDll_XNetQosGetListenStats", WSAENETDOWN},

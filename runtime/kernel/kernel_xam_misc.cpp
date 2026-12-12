@@ -139,7 +139,8 @@ namespace
             case 0x0007001A:
                 return X_STATUS_SUCCESS;
             case 0x0007001B:
-                if (buffer != 0 && length >= 12)
+                // XMsgInProcessCall passes length 0 (Xenia's handler accepts 0 or 12).
+                if (buffer != 0 && (length == 0 || length >= 12))
                 {
                     if (const uint32_t controller = GuestMemory::Read32(buffer + 4); controller != 0)
                         GuestMemory::Write32(controller, 0);
@@ -379,16 +380,25 @@ PPC_FUNC(__imp__XMsgStartIORequestEx)
     ctx.r3.u64 = StartIORequest("XMsgStartIORequestEx", ctx);
 }
 
-// u32 XMsgInProcessCall(app, message, arg1, arg2): not reached by the title so far; fails as
-// Xenia does for an unhandled message (X_E_FAIL, or not found for an unknown app), logged.
+// u32 XMsgInProcessCall(app, message, arg1, arg2): Xenia dispatches it synchronously to the
+// same app handlers with buffer = arg1, length = arg2. The title's one sender is
+// sub_82864260 (`li r3,250 / lis r4,7 / ori r4,r4,27 / addi r5,r1,80 / li r6,0`): XMP
+// 0x7001B, get playback controller, with its 12-byte argument block at r1+80 and length 0;
+// with both outputs 0 the title keeps control of the music. Unhandled messages fail as Xenia
+// (X_E_FAIL, or not found for an unknown app), logged.
 PPC_FUNC(__imp__XMsgInProcessCall)
 {
     (void)base;
     IMPORT_ENTER(XMsgInProcessCall);
     const uint32_t app = ctx.r3.u32, message = ctx.r4.u32;
-    const uint32_t result = IsKnownApp(app) ? X_E_FAIL : Xam::HresultFromWin32(0x490);
-    LOG_KERNEL(WARN, "XMsgInProcessCall(app %02X, message %08X): not handled -> %08X (lr=%08X)", app, message, result,
-               uint32_t(ctx.lr));
+    bool handled = false;
+    uint32_t result = HandleMessage(app, message, ctx.r5.u32, ctx.r6.u32, handled);
+    if (!handled)
+    {
+        result = IsKnownApp(app) ? X_E_FAIL : Xam::HresultFromWin32(0x490);
+        LOG_KERNEL(WARN, "XMsgInProcessCall(app %02X, message %08X): not handled -> %08X (lr=%08X)", app, message,
+                   result, uint32_t(ctx.lr));
+    }
     ctx.r3.u64 = result;
 }
 
@@ -525,8 +535,8 @@ PPC_FUNC(__imp__XamShowDirtyDiscErrorUI)
     std::exit(1);
 }
 
-// Networking: no network is offered. Winsock calls fail (see imports.cpp); these return what
-// Xenia returns so the title sees a machine without a link.
+// Networking: XNetStartup / XNetCleanup and inet_addr here; the link, the address and the
+// sockets are in kernel_net.cpp (SystemLinkOffline).
 // int XNetStartup(caller, params) / XNetCleanup(caller) -> 0.
 PPC_FUNC(__imp__NetDll_XNetStartup)
 {
@@ -540,43 +550,6 @@ PPC_FUNC(__imp__NetDll_XNetCleanup)
     (void)base;
     IMPORT_ENTER(NetDll_XNetCleanup);
     ctx.r3.u64 = 0;
-}
-
-// u32 XNetGetEthernetLinkStatus(caller) -> 0: no cable (Xenia).
-PPC_FUNC(__imp__NetDll_XNetGetEthernetLinkStatus)
-{
-    (void)base;
-    IMPORT_ENTER(NetDll_XNetGetEthernetLinkStatus);
-    ctx.r3.u64 = 0;
-}
-
-// u32 XNetGetTitleXnAddr(caller, XNADDR* addr) -> 4 (XNET_GET_XNADDR_STATIC), Xenia's values:
-// ina 127.0.0.1 (+0, network order), inaOnline 0 (+4), wPortOnline 0 (+8), abEnet six 0xCC
-// bytes (+0xA), abOnline 20 zero bytes (+0x10).
-PPC_FUNC(__imp__NetDll_XNetGetTitleXnAddr)
-{
-    (void)base;
-    IMPORT_ENTER(NetDll_XNetGetTitleXnAddr);
-    const uint32_t addr = ctx.r4.u32;
-    if (addr != 0)
-    {
-        GuestMemory::Write32(addr + 0, 0x7F000001);
-        GuestMemory::Write32(addr + 4, 0);
-        GuestMemory::Write16(addr + 8, 0);
-        for (uint32_t i = 0; i < 6; i++)
-            GuestMemory::Write8(addr + 0xA + i, 0xCC);
-        for (uint32_t i = 0; i < 20; i++)
-            GuestMemory::Write8(addr + 0x10 + i, 0);
-    }
-    ctx.r3.u64 = 4;
-}
-
-// int WSAGetLastError() -> WSAENETDOWN (10050): the error every failing Winsock call stands for.
-PPC_FUNC(__imp__NetDll_WSAGetLastError)
-{
-    (void)base;
-    IMPORT_ENTER(NetDll_WSAGetLastError);
-    ctx.r3.u64 = 10050;
 }
 
 // u32 inet_addr(const char* text): dotted-quad parse to a network-order address (the value
@@ -635,4 +608,44 @@ PPC_FUNC(__imp__XamFree)
     IMPORT_ENTER(XamFree);
     if (ctx.r3.u32 != 0 && GuestMemory::Free(ctx.r3.u32) == 0)
         LOG_KERNEL(WARN, "XamFree: 0x%08X is not an XamAlloc block (lr=%08X)", ctx.r3.u32, uint32_t(ctx.lr));
+}
+
+// HRESULT XamVoiceCreate(u32 user, u32 flags, void** out) -> *out = 0 and E_ACCESSDENIED (no
+// headset or voice chat). Xenia writes 0 and returns X_ERROR_ACCESS_DENIED (5); the HRESULT
+// form 0x80070005 says the same, and is what the caller can see: sub_82869A40
+// (`li r4,15 / addi r5,r31,8 / bl XamVoiceCreate / mr. r29,r3 / blt`) tests the sign and, on
+// failure, closes the handle at +8 only when it is not 0.
+PPC_FUNC(__imp__XamVoiceCreate)
+{
+    (void)base;
+    IMPORT_ENTER(XamVoiceCreate);
+    if (ctx.r5.u32 != 0)
+        GuestMemory::Write32(ctx.r5.u32, 0);
+    ctx.r3.u64 = 0x80070005;
+}
+
+// BOOL XamVoiceHeadsetPresent(voice) -> 0: no headset (Xenia). In a System Link match
+// sub_82868D28 (0x82868D48) asks every frame for each player slot.
+PPC_FUNC(__imp__XamVoiceHeadsetPresent)
+{
+    (void)base;
+    IMPORT_ENTER(XamVoiceHeadsetPresent);
+    ctx.r3.u64 = 0;
+}
+
+// u32 XamVoiceClose(voice) -> 0 and u32 XamVoiceSubmitPacket(voice, size, buffer) -> 0
+// (Xenia's values). VERIFIED_NOOP: no voice object exists (XamVoiceCreate fails), and neither
+// has outputs.
+PPC_FUNC(__imp__XamVoiceClose)
+{
+    (void)base;
+    IMPORT_ENTER(XamVoiceClose);
+    ctx.r3.u64 = 0;
+}
+
+PPC_FUNC(__imp__XamVoiceSubmitPacket)
+{
+    (void)base;
+    IMPORT_ENTER(XamVoiceSubmitPacket);
+    ctx.r3.u64 = 0;
 }

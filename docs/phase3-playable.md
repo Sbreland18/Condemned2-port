@@ -197,3 +197,87 @@ folder. The engine opens loose movies itself as `d:\Game\<path>`, so the VFS als
 **Limits:**
 - Aligned-offset blocks are covered only by the game-data checks, not by the ctest.
 - Members are held whole in memory (limit 1 GB; the largest is 297 MB).
+
+## Milestone 6: stub audit (§7.3)
+**What:** every import the title reaches from boot through the first levels and the Multiplayer menu is
+real, and every remaining stub either fails in its own API's terms or carries a verified 0.
+
+**How:**
+- Reached imports: across every run since milestone 2 (boot, legal screens, main menu, Multiplayer → Xbox LIVE /
+  System Link dialogs, Rock Bottom), no `STUB` line appears. The only stub lines in any log come from Phase 1–2
+  runs, for imports implemented since.
+- The other stubs' call sites were read in the recompiled code. The stubs that returned 0 (success) are fixed
+  as follows:
+  - `XamVoiceCreate` (`kernel_xam_misc.cpp`): it returned success without writing the voice handle, so its
+    caller `sub_82869A40` would go on with the old contents of its +8 slot. It now writes 0 and returns
+    0x80070005, the HRESULT form of Xenia's ACCESS_DENIED; the caller tests the sign.
+  - `XexGetModuleHandle` (`kernel_rtl.cpp`): same fault, for `"xam.xex"` from `sub_82686D50` and
+    `sub_82686F90`. It now writes 0 and returns STATUS_DLL_NOT_FOUND.
+  - `RtlRaiseException`, `RtlUnwind`, `RtlCaptureContext`, `__C_specific_handler` (`kernel_exceptions.cpp`):
+    recompiled code cannot be unwound. A C++ throw (`_CxxThrowException`, `sub_8256FD78`) or a CRT
+    floating-point exception (`sub_8256DDD8`) now ends the program with a report (exit 5) instead of running on
+    past the throw. The thread-naming exception 0x406D1388 logs the name and returns.
+  - `ObCreateSymbolicLink` / `ObDeleteSymbolicLink` / `NtReadFileScatter`: STATUS_NOT_IMPLEMENTED. The creator
+    `sub_82670460` tests `bge` and logs.
+  - Verified 0s, Xenia's values with nothing left unwritten:
+    - `RtlImageXexHeaderField`: the only key asked for, 0x00020401, is not in this xex.
+    - `XamVoiceClose` / `XamVoiceHeadsetPresent` / `XamVoiceSubmitPacket`: never reached without a voice
+      object.
+    - `DbgBreakPoint`.
+- `XMsgInProcessCall` now dispatches to the same app handlers as `XMsgStartIORequest`, as Xenia does. Its one
+  sender, `sub_82864260`, asks XMP 0x7001B (get playback controller) with length 0, which Xenia's handler
+  accepts. The "not handled" warning at boot and at each level start is gone.
+- `update:` (no title update installed) stays unmapped, as on a console without one.
+
+**Verified:** build\main and build\host build with 0 warnings. A run into Rock Bottom (`build\p10\lvl.log`, presses
+`START@127 A@134 … A@167`) has 0 `STUB` lines and no `ERROR` before the watchdog.
+
+**Limits:** guest exceptions are not dispatched. If the title ever throws in play, it stops with the
+report and does not run its `catch` blocks.
+
+## Milestone 7: System Link without a network (SystemLinkOffline)
+**What:** with `graphics.ini SystemLinkOffline = on` (the default, the owner's choice), System Link works on a
+virtual LAN inside the program, so a match can be hosted alone. Off restores the console without a network:
+System Link shows "No network connection found.". Xbox LIVE is never available. There are no bots: the game has none (no bot or AI-player
+entries in `Yeti.gamedb` or the code).
+
+**How (`runtime/kernel/kernel_net.cpp`):**
+- `XNetGetEthernetLinkStatus` reports a link: 0x0B (active, 100 Mbit, full duplex). Its caller `sub_82698560`
+  tests bit 0 to choose between the System Link menu and the "No network" dialog.
+- `XNetGetTitleXnAddr` gives 192.168.77.2 and a locally administered MAC, flags ETHERNET | STATIC.
+- Winsock datagram sockets (UDP, and VDP, protocol 254) are virtual; no host socket is ever opened.
+  - A datagram sent to this machine (192.168.77.2, 127.x, 0) or to a broadcast address is queued on every
+    virtual socket bound to the destination port.
+  - Any other destination is dropped, so nothing leaves the PC.
+  - Non-blocking reads, `select`, FIONBIO / FIONREAD, SO_BROADCAST / SO_REUSEADDR, ephemeral ports and
+    `getsockname` behave as Winsock's do.
+- TCP is not offered. Its only users, `sub_825814C8`..`sub_82581730`, are not reached.
+- `XNetXnAddrToInAddr` (the XNADDR's address), `XNetRegisterKey`, `XNetInAddrToString`, `XNetGetConnectStatus`,
+  `XNetQosListen` and `XNetQosRelease` succeed when on and fail as before when off.
+- `XNetQosLookup` (the joining side, `sub_826870D8`) still fails.
+- The Winsock calls go through wrappers that insert `caller = 1` (`sub_82686E10`..`sub_82686F50`), except
+  `WSAGetLastError`, `WSASetLastError` and `__WSAFDIsSet`, which take no caller.
+- When a match is created, the title makes its game socket (`sub_821D1280`: UDP, bound to port 1000,
+  non-blocking, option 4), a UDP socket on port 30000 (`sub_8269FAA8`) and a VDP socket on port 1002
+  (`sub_826A0388`).
+- `XamVoiceHeadsetPresent`, which the match polls every frame (`sub_82868D28`), `XamVoiceClose` and
+  `XamVoiceSubmitPacket` are now real "no headset" functions.
+
+**Verified** (RTX 5090 PC, the owner's dump, scratch config with `SystemLinkOffline = on`, `build\p13`):
+- Presses: `START@127 A@134 A@139 DOWN@150:0.3 A@154 DOWN@165:0.3 A@169 DOWN@178:0.3 A@182`, then A every 15 s from
+  200 s.
+- The path: Multiplayer → System Link → Create Match → Deathmatch Settings (Burnback Alley, Max Players 8,
+  10 min, 1 round) → lobby (one player, host) → Launch → "Spectating" → "Prepare for battle…" → spawned.
+  The round clock was 9:06 at the last capture; there were no errors before the watchdog.
+- Log: three virtual sockets (UDP 1000, UDP 30000, VDP 1002); distinct stubs hit: 0.
+- Off (`build\p14`): System Link shows "No network connection found."; no socket calls.
+- Default on with a fresh config folder (`build\p15`): the written `graphics.ini` says `SystemLinkOffline = on`.
+  Xbox LIVE still shows "This gamer profile is not signed in to Xbox LIVE" and A closes it; System Link opens
+  Join / Create Match; 0 stubs.
+- No real socket can be opened: `Condemned2.exe` does not import `ws2_32.dll` (`llvm-objdump -p`).
+- Builds: 0 warnings; ctest passes on both builds.
+
+**Limits:**
+- Tested with one player only. Joining (a second instance) needs `XNetQosLookup` and is untested.
+- Other modes and maps have not been tried.
+- The noisy rectangle at the top left of the menus (open item) shows on the System Link screens too.

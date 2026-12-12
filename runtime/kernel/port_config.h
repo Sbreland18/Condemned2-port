@@ -64,6 +64,11 @@ namespace Port
         enum class PopupPosition : unsigned char { BottomCenter, BottomLeft, BottomRight, TopLeft, TopCenter, TopRight };
         PopupPosition achievement_position = PopupPosition::BottomCenter;
         bool achievement_sound = true;
+        // System Link without a network (Phase 3, docs/phase3-playable.md "Milestone 7"): the
+        // title sees a cable and a private LAN address on a virtual adapter, and every packet
+        // it sends is delivered inside this process (no host socket is opened, so nothing
+        // leaves the PC). graphics.ini SystemLinkOffline; on by default (the owner's choice).
+        bool system_link_offline = true;
         // Ray-traced shadows (Phase 5, docs/phase5-rt.md "Milestone 3"): the shadows of the
         // game's lights come from rays traced through the scene instead of its stencil shadow
         // volumes. Needs DirectX Raytracing 1.1; ignored without it.

@@ -103,6 +103,11 @@ AchievementPopups = on
 AchievementPosition = bottom_center
 AchievementSound = on
 
+# System Link without a network: on gives the game a virtual LAN inside this program, so a
+# System Link match can be hosted alone; nothing is sent outside the PC. off: no network
+# (System Link reports "No network connection found."). Xbox LIVE is never available.
+SystemLinkOffline = on
+
 # Ray-traced shadows (GPUs with DirectX Raytracing 1.1): the lights' shadows are traced
 # through the scene instead of drawn with the game's shadow volumes. on or off.
 RtShadows = off
@@ -389,6 +394,8 @@ Preset = custom
                     ok = ParseBool(value, c.achievement_popups);
                 else if (Is(name, "AchievementSound"))
                     ok = ParseBool(value, c.achievement_sound);
+                else if (Is(name, "SystemLinkOffline"))
+                    ok = ParseBool(value, c.system_link_offline);
                 else if (Is(name, "AchievementPosition"))
                 {
                     using P = Config::PopupPosition;
