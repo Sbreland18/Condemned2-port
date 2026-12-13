@@ -215,3 +215,38 @@ after a tile's base pass, which in Condemned 2 is just before its lights.
 - Vulkan is about 40 fps slower than D3D12 at the same GPU time, so the cost is on the CPU; it is
   left for the profiling item.
 - Later levels may use shadow maps or volumes (open item).
+
+## Milestone 6: ReSTIR GI and path tracing
+
+**What it does.** This milestone reuses the Condemned port's ReSTIR GI and path tracer unchanged:
+- `RtGi` uses ReSTIR GI by default (`RtRestir`), denoised by NRD ReBLUR;
+- `RtPathTracing` uses 3 bounces with specular lobes, ReSTIR GI, and ReBLUR on diffuse and
+  specular.
+
+ReSTIR DI is not added: Rock Bottom has 2–3 dynamic lights per frame, too few to resample.
+
+**Fix: the materials' colour texture.**
+- Each traced draw's colour came from fetch constant 0, as in Condemned.
+- In Condemned 2's opaque shaders, slot 0 can be the normal map:
+  - DXN, format 49;
+  - read as `.xy`, with z rebuilt in the shader;
+  - an example is the reflective concrete, PS 46EC5B7D289137CA: tf0 DXN, tf1 DXT1, tf2 8:8:8:8,
+    tf3 cube, tf4 DXT5, tf5 DXN.
+- Its (x, y, 0) bounced olive-yellow light onto the footing and the rat.
+- The capture now takes the first bound 2D texture that is not DXN and not a resolved frame.
+- Formats seen in the opaque draws of one traced frame (`build\p51\trace`):
+  - 18, 19, 20: DXT1/3/5, colour;
+  - 6: 8:8:8:8, the light maps;
+  - 49: DXN, normals.
+
+**Verified** (RTX 5090, 1280x720, `walk2.txt`, `build\p51\pt2`):
+- Log: "Path tracing on (graphics.ini RtPathTracing): 3 bounces, specular lobes, ReSTIR GI".
+- ReSTIR queries find 2 lights.
+- Speed: 159.4 fps, 1% low 120.9, GPU 2.61 ms.
+- Added light, before and after the fix: `out\rt_path_tracing_rock_bottom.png` (not committed). The
+  footing's yellow glow is gone; the bounce takes the concrete's colour.
+
+**Limits.**
+- Path tracing replaces GI only: the baked light maps stay the base lighting, and the bounces
+  carry only the dynamic lights.
+- So in Rock Bottom the change is small: mean luminance 25.0 → 25.7.

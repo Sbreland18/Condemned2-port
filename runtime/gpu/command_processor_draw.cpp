@@ -1017,8 +1017,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         {
             const uint32_t base = R(Reg::FETCH_CONSTANTS + 6 * n + 1) & 0x1FFFF000;
             const uint32_t size = R(Reg::FETCH_CONSTANTS + 6 * n + 2);
-            LOG_GPU(INFO, "  tf%u: base %08X%s, %s texture %u, sampler %u, guest size %ux%u", n, base, m_resolved.count(base) ? " (resolved)" : "",
-                    kind == 0 ? "2D" : kind == 1 ? "3D" : "cube", index, shared[48 + n], (size & 0x1FFF) + 1, ((size >> 13) & 0x1FFF) + 1);
+            LOG_GPU(INFO, "  tf%u: base %08X%s, %s texture %u, sampler %u, guest size %ux%u, format %u", n, base,
+                    m_resolved.count(base) ? " (resolved)" : "", kind == 0 ? "2D" : kind == 1 ? "3D" : "cube", index, shared[48 + n],
+                    (size & 0x1FFF) + 1, ((size >> 13) & 0x1FFF) + 1, R(Reg::FETCH_CONSTANTS + 6 * n + 1) & 0x3F);
         }
     }
     // Alpha test (RB_COLORCONTROL alpha_func bits 0-2, enable bit 3; the translated shader
@@ -2005,10 +2006,23 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
     d.identity = identity;
     d.alpha_test = alpha_test;
     // shared: bindless indices for s0-s15 by kind (c0-c3 2D, c4-c7 3D, c8-c11 cube), then the
-    // samplers (c12-c15). A 2D texture at fetch constant 0 has a 2D index other than 0 (the
-    // default black texture).
-    d.texture = shared[0];
-    d.sampler = shared[48];
+    // samplers (c12-c15); 2D index 0 is the default black texture. The material's colour is
+    // the first 2D texture that is not a normal map (DXN, format 49: two channels, z rebuilt
+    // in the shader) nor a resolved frame. Condemned 2's reflective materials put the normal
+    // map at fetch constant 0 and the DXT colour map after it (Rock Bottom's concrete, PS
+    // 46EC5B7D289137CA: tf0 DXN, tf1 DXT1); read as colour, the normal map's (x, y, 0) bounced
+    // olive-yellow light.
+    d.texture = 0;
+    d.sampler = 0;
+    for (uint32_t n = 0; n < 16; n++)
+    {
+        const uint32_t fetch1 = R(Reg::FETCH_CONSTANTS + 6 * n + 1);
+        if (shared[n] == 0 || (fetch1 & 0x3F) == 49 || m_resolved.count(fetch1 & 0x1FFFF000) != 0)
+            continue;
+        d.texture = shared[n];
+        d.sampler = shared[48 + n];
+        break;
+    }
     d.has_texture = d.texture != 0;
     if (const auto m = m_texture_materials.find(d.texture); d.has_texture && m != m_texture_materials.end())
     {
