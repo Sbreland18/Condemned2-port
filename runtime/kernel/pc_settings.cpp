@@ -139,11 +139,8 @@ namespace
                              {"Colour filter", "ColorFilter", Store::Graphics,
                               {{"Off", "off"}, {"Protanopia", "protanopia"}, {"Deuteranopia", "deuteranopia"}, {"Tritanopia", "tritanopia"}},
                               "Shifts colours that are hard to tell apart with a colour vision deficiency."},
-                             {"Subtitle size", "SubtitleSize", Store::Graphics,
-                              {{"Normal", "normal"}, {"Large", "large"}, {"Extra large", "extra_large"}},
-                              "From the next level or checkpoint load."},
-                             {"Photo Mode", "PhotoMode", Store::Graphics, kOnOff,
-                              "F9, or Back + right stick click, freezes the game and frees the camera."},
+                             // Subtitle size and Photo Mode are left out until Condemned 2's hooks
+                             // exist (the subtitle scene and the free camera; docs/open-items.md).
                          }});
             p.push_back({"Audio",
                          {

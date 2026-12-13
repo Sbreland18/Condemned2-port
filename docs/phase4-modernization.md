@@ -688,3 +688,47 @@ the level:
 
 **Limits:**
 - The scripted walk has no fights. The fight-scene check (next) repeats the measurement there.
+
+## Milestone 10: Check in a fight scene (the owner's session)
+
+**What it is.** My scripted runs never got past Rock Bottom's opening area, so the owner played the
+fights instead. The window ran with no script, sound on, default settings (AspectRatio auto: 2.389
+on the 3440x1440 display) and a copy of the owner's tutorial save in a scratch folder. It recorded
+input, `--frame-log`, and a capture every 20 s. Folder: `build\p46\fight`.
+
+**Why the controller first seemed dead.** The window the owner first picked up was one of my
+scripted runs: `--replay-input` overrides user 0 for the whole run. The pad was detected ("Xbox One
+Elite 2 Controller connected as user 0"); the script was overriding it. Fix
+(`runtime/kernel/kernel_input.cpp`): one second after the script's last state, the replay ends and
+user 0 is the keyboard, mouse and pads again. The log says "Input replay finished at N s".
+
+**Verified** (RTX 5090, D3D12, 262 s, `build\p46\fight\b.log`):
+- **Fights:** chain-attack tutorial, an enemy knocked down and finished, a melee weapon thrown,
+  the sonic-device effect. The achievement "The Final Word" (10 G) unlocked at 149 s. Two
+  checkpoints saved (94 s, 170 s).
+- **Ultrawide overlays.** I measured red against green in 12 column bands of the 3440x1369 captures.
+  At 180 s (badly hurt), the red tint is even across every band, including those outside the
+  centred 16:9 stage. At 120 s the damage vignette reaches the far left and right edges. No seam at
+  the 16:9 edges in either.
+- **PC Settings in game:** the owner cycled AspectRatio (16:9 → auto → 32:9 → 21:9 → auto, each
+  saved, swap chain resized) and ButtonPrompts.
+- **Errors:** 0 stubs, no errors. The only warnings are the known once-per-run render-target ones.
+- **Frame rate (2.389:1):**
+  - 160-168 fps in the first rooms.
+  - 73-80 fps in the larger area from 160 s, and 47-53 fps after 220 s.
+  - The command-processor thread was 98-99% busy there, with 190,000-217,000 draws per second.
+  - Frames over 50 ms happen only at boot, around the aspect-ratio changes (swap chain remade),
+    the checkpoint save at 94 s, and opening the Options menu at 238 s.
+
+**Not judged from this session.** Each of these needs a before/after pair of the same moment, which a
+play session cannot give, and the owner asked not to replay their recorded input:
+- CameraShake and MotionBlur on/off.
+- Moving characters' per-object motion vectors.
+- DepthOfField and Letterbox: no cutscene played.
+
+Milestone 4 verified that each toggle writes the game's own variable (traced draws in Rock Bottom).
+Milestone 6a verified the per-object previous-frame matrices behind the motion vectors. The on-screen
+look of shake and blur in a fight remains for the owner to judge in play (open item).
+
+**Limits.** In the later fight areas at 2.39:1 the frame rate falls to about 50 fps, held by draw
+translation on the CPU. Profiling it is deferred to Phase 5 by the owner's decision.

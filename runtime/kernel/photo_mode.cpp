@@ -140,6 +140,14 @@ namespace Port::Photo
         std::lock_guard lock(g_mutex);
         if (g_state == State::Off)
         {
+            // VERIFIED_NOOP: no Condemned 2 hook calls ResolveCamera / HideHud yet (the free
+            // camera is re-derived in Phase 5), so entering would only freeze the world.
+            constexpr bool kCameraHooked = false;
+            if (!kCameraHooked)
+            {
+                LOG_PATCH(INFO, "Photo Mode: not available yet (its camera hook comes in Phase 5)");
+                return;
+            }
             if (!Config::Get().photo_mode)
             {
                 LOG_PATCH(INFO, "Photo Mode: off in graphics.ini (PhotoMode)");

@@ -444,9 +444,16 @@ namespace
         {
             // The last recorded state at or before now; before the first, the pad as it is (the
             // provider and --press), so a recording can start part-way through a run.
+            // One second after its last state the script is over and user 0 is the player's
+            // again (keyboard, mouse and gamepads), so a scripted run can be taken over.
             auto it = std::upper_bound(g_replay_pads.begin(), g_replay_pads.end(), now,
                                        [](double t, const ReplayPad& r) { return t < r.t; });
-            if (it != g_replay_pads.begin())
+            if (!g_replay_pads.empty() && now > g_replay_pads.back().t + 1.0)
+            {
+                g_replay = false;
+                LOG_KERNEL(INFO, "Input replay finished at %.1f s: user 0 is the keyboard, mouse and gamepads again", now);
+            }
+            else if (it != g_replay_pads.begin())
                 pad = std::prev(it)->pad;
         }
         if (g_record.is_open() && (!g_record_pad_valid || !(pad == g_record_pad)))
