@@ -164,3 +164,50 @@ before they are drawn; `Condemned2.exe --prebuild-shaders` does the same with pr
   library) are still compiled when first drawn; about 25 by Rock Bottom, each well under a frame.
 - Pipelines are not prebuilt: a pipeline needs the draw's render state, so they come from the
   pipeline library that the first run fills.
+
+## Milestone 4: effect toggles
+
+**Survey.** The xex names these effects (strings, cvar registrations and database fields read
+in a boot-to-Rock-Bottom run): motion blur (`MotionBlur_Enable`, `_Scale`, `_AfterImage`,
+`_PassCount`), HDR bloom / glow (`HDR_Enable`, `HDR_Glow`, `HDR_Blur`, tone map), depth of field
+(`DOFStrength`, `DOFRadius`, `DOFBlur`, database `DepthOfField`), letterbox (`LetterBox`,
+`LetterBoxDisabled`, fade times), head bob (database `UseHeadBob`, `PlayerHeadBobGroup`
+records), the camera kick when the player is hurt (`CamDamage`, `CamDamage*` angles) and melee
+hits (`CameraMeleeDamage*`), and lens flare (`LensFlare`, no reads seen). No film grain or
+chromatic aberration. Condemned's `DamageBlur` key has no Condemned 2 counterpart: it is
+accepted and ignored in old `graphics.ini` files.
+
+**What it does.** `graphics.ini` `HeadBob`, `CameraShake`, `MotionBlur`, `Bloom`, `DepthOfField`,
+`Letterbox` (all `on` by default = the game's own look), applied at the next start.
+
+**How** (`patches/post_fx.cpp`):
+- `sub_82175B90(handle, console, name r5, string r6, default f1)` registers a console variable,
+  creating it with the default when it does not exist (console vtable +300 find, +316 create).
+  Off-toggles change the default: `LetterBoxDisabled` 1, `CamDamage` 0, `DOFStrength` 0.
+- `sub_821833D0(console, name r4, float* r5)` reads a console variable by name (console object
+  0x828E2EA4, vtable +496). The post-processing setup reads `MotionBlur_Enable` (lr 822D9354)
+  and `HDR_Glow` (lr 8212D4DC) through it; off-toggles write 0 after the read.
+- `sub_82112410(database, record, name r5, index, default)` reads a database bool by name
+  (database object at 0x82966BA8, vtable +236). The player's head bob reads `UseHeadBob`
+  through it (`sub_823E2750` / `sub_823E3650` / `sub_823E42A0`); HeadBob off returns false.
+
+**Verified** (RTX 5090, D3D12, 16:9; one Rock Bottom frame traced with `--trace-draws 1@11000`):
+- All off (`build\p32`): "Effects: Letterbox off (LetterBoxDisabled = 1…)", "CameraShake off
+  (CamDamage = 0…)", "DepthOfField off (DOFStrength = 0…)", "HeadBob off (UseHeadBob read as
+  false…)" at start, "MotionBlur off…" and "Bloom off…" when the level's post-processing is built.
+- `Bloom = off` alone (`build\p33`): the frame loses two pixel shaders (9E7BD2234A2A3B6B,
+  FE0676FB98502008), the glow passes; the picture is a little darker (mean 25.6 → 25.0).
+- `MotionBlur = off` alone (`build\p34`): the frame loses five (128B620693DC07F3,
+  588AB6418675A652 — the composite that reads the velocity buffer — 9E7BD2234A2A3B6B,
+  A4FF4CF49A3FD68F, FE0676FB98502008); the overall brightness is unchanged (mean 25.6).
+- Builds: 0 warnings; ctest passes on both builds.
+
+**Limits:**
+- `MotionBlur = off` also drops the glow passes, because the game builds them in the same chain;
+  its picture brightness matches the default.
+- HeadBob, CameraShake, DepthOfField and Letterbox were checked through the values the game
+  reads, not on screen: Rock Bottom's opening has no hit, no scripted letterbox scene and no
+  depth-of-field shot reachable by the scripted input. The melee-hit camera kick
+  (`CameraMeleeDamage*`) is left as the game has it.
+- Applied at the next start (the variables are created once); the PC Settings menu (milestone 8)
+  will say so.

@@ -46,10 +46,10 @@ namespace Port
         // cap the frame rate at background_fps (0 = no cap).
         bool pause_on_focus_loss = true;
         float background_fps = 30.0f;
-        // Effect toggles (patches/post_fx.cpp), read by the game on every use: head bob, the
-        // camera kick when hit, the blur and distortion of melee hits, bloom, and the black
-        // bars of scripted scenes. On = the game's own behaviour.
-        bool head_bob = true, camera_shake = true, damage_blur = true, bloom = true, letterbox = true;
+        // Effect toggles (patches/post_fx.cpp), applied at the next start: head bob, the camera
+        // kick when the player is hurt, motion blur, bloom (the HDR glow), depth of field, and
+        // the black bars of scripted scenes. On = the game's own behaviour.
+        bool head_bob = true, camera_shake = true, motion_blur = true, bloom = true, depth_of_field = true, letterbox = true;
         // Photo Mode (runtime/kernel/photo_mode.h): F9, or a gamepad's Back + right stick click,
         // freezes the world for a free camera. Off: the keys do nothing.
         bool photo_mode = true;

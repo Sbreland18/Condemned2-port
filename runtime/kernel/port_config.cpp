@@ -75,13 +75,14 @@ Borderless = off
 PauseOnFocusLoss = on
 BackgroundFrameRate = 30
 
-# Effects (off removes them; on is the game's own look): the head bob while moving, the camera
-# kick when hit, the blur and distortion of melee hits, bloom around bright lights, and the
-# black bars of scripted scenes.
+# Effects (off removes them; on is the game's own look), applied at the next start: the head
+# bob while moving, the camera kick when the player is hurt, motion blur, the glow around bright
+# lights, depth of field, and the black bars of scripted scenes.
 HeadBob = on
 CameraShake = on
-DamageBlur = on
+MotionBlur = on
 Bloom = on
+DepthOfField = on
 Letterbox = on
 
 # Photo Mode: F9 (or a gamepad's Back + right stick click) freezes the game and frees the camera.
@@ -379,8 +380,12 @@ Preset = custom
                     ok = ParseBool(value, c.head_bob);
                 else if (Is(name, "CameraShake"))
                     ok = ParseBool(value, c.camera_shake);
+                else if (Is(name, "MotionBlur"))
+                    ok = ParseBool(value, c.motion_blur);
+                else if (Is(name, "DepthOfField"))
+                    ok = ParseBool(value, c.depth_of_field);
                 else if (Is(name, "DamageBlur"))
-                    ok = ParseBool(value, c.damage_blur);
+                    ok = true; // written by earlier builds (a Condemned effect); Condemned 2 has none
                 else if (Is(name, "Bloom"))
                     ok = ParseBool(value, c.bloom);
                 else if (Is(name, "Letterbox"))
