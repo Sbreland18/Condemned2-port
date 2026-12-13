@@ -303,3 +303,81 @@ frame generation and Phase 5.
 - Capture times (`--capture-output`) count from the window opening, about 3 s after the replay
   clock (`--replay-input`, from process start). Earlier milestone notes that put the two side
   by side are corrected above.
+
+## Milestone 6b: upscalers (DLSS, FSR, XeSS) on Condemned 2's frame
+
+**What it does.** `Upscaler = dlss | fsr | xess` with any `UpscalerMode` now renders the scene at
+the mode's resolution and upscales it to the window. The upscalers and their glue are the
+Condemned port's. Before this milestone, a frame upscaled in Rock Bottom showed a white right
+third, or an image that was blurred and washed out. Condemned 2 draws its frame differently from
+Condemned, in four ways, and each one is handled below.
+
+**How** (`runtime/gpu/command_processor_draw.cpp`).
+- **Where the scene ends.** Each predicated tile (16:9: x 0-640 and 608-1280; 21:9: three
+  tiles 544 apart) draws its scene and resolves it without a clear (copy control `00100040`).
+  The tile then runs its own glow and motion-blur post-processing on it:
+  - glow sprites, pixel shader `55D3..`;
+  - the composite `588A..`, which also reads the last frame's composite as the after-image.
+
+  The tile ends with that composite resolved twice: to a second texture, then back over the
+  scene texture with colour and depth cleared (`00100340`). The scene now counts as complete
+  once those clearing resolves cover the width (`NoteSceneColourResolve`). Before, the first
+  full-width resolve ended it: tile 2's post-processing then ran at full size on a half-drawn
+  render-size picture, which gave the white third. Resolves of the scene texture before that
+  point are stretched to full size at once, because the tiles' post passes sample them.
+- **Only the scene's surface is scene.** Before the scene, Condemned 2 draws its objects a second
+  time at quarter size with the scene camera:
+  - 16:9: surface `05000140`, pitch 320, scissor (0,0)-(320,184);
+  - the pass is resolved to the 320x180 texture that the composite reads;
+  - the surface is first cleared with the window scissor wide open.
+
+  That clear made the quarter surface the frame's "scene surface", so the quarter pass was drawn
+  at two thirds of its size into a texture resolved at full size. `NoteSceneSurface` now records
+  the row widths of the surfaces that depth-tested, full-height draws use. Scene-camera draws
+  (jitter, scaling, element masks) must be on one of them.
+- **Clears through the 4xMSAA view at the render size.** `SurfaceViewScale` now applies to
+  scaled draws as well. Unmapped, each tile's clear through the 4xMSAA view covered only half
+  the tile at the render size: render pixels 213-427 kept the last frame's colour and depth.
+- **Tile-clear shifts at the render size.** The copies of a tile clear drawn at the other tiles'
+  x now scale the shift. At 21:9 the second tile's clear started at render pixel 544 instead of
+  363, and a strip of the quarter-size pass stayed in the picture.
+- **The scene's alpha.** Condemned 2 keeps its glow in the scene colour's alpha: the per-tile
+  glow passes write it, and the bloom downsample (`F119..`) reads it from the scene texture.
+  FSR and XeSS write alpha = 1, so the whole picture bloomed into a white haze. DLSS showed no
+  haze. After the upscale, the scene's alpha is now stretched from the render-size input
+  (`Stretch(..., alpha_only)`, colour write mask A).
+- **Screen-space passes are not jittered.** Draws without a depth test (the composite) are no
+  longer jittered. They sample the already jittered scene. Moved as well, they shifted the
+  after-image they read from the last frame.
+
+**Verified** (RTX 5090, driver 0x9B460000; Rock Bottom; `walk2.txt` replay; captures at window
+time 175 s and 211.5 s; scratch saves under `build\p41\*`):
+- **D3D12 at 16:9, Quality, all three upscalers.**
+  - DLSS 310.9.16 renders 853x480. FSR 3.1.6 renders 853x480 with 19 jitter phases. XeSS 2.0.2
+    renders 753x424 with 24 phases.
+  - Each matches the native capture's brightness and detail: bricks, graffiti, vent slats
+    (`build\p41\all\sh.png`, crop `build\p41\crop.png`).
+- **Vulkan at 16:9: the same three.** Same result (`build\p41\vk\sh.png`): "FSR: AMD FSR 3.1.6
+  (Vulkan), render 853x480", "XeSS: Intel XeSS 2.0.2 (Vulkan), render 753x424".
+- **Other aspects and modes.**
+  - 21:9 DLSS Quality: "the scene at 1131x480, upscaled to 1696x720 (18 jitter phases)".
+  - 21:9 FSR Performance: 848x360 to 1696x720, 32 phases.
+  - 16:10 XeSS Balanced: 640x400 to 1280x800.
+  - All clean, with no strip or haze (`build\p41\d\sh.png`).
+- **Isolation runs.** FSR with `MotionBlur = off` and `Bloom = off` was already correct before
+  the alpha fix. Turning only the glow back on brought the haze back. The haze stayed with the
+  upscaler's history reset every frame (a temporary build), so it came from the input, not from
+  accumulation.
+- **Native rendering is unchanged** (`build\p41\cnat`).
+
+**Limits:**
+- The tiles' glow and motion-blur post-processing runs at the render resolution, before the
+  upscaler. That is the game's order: each tile post-processes before the next tile draws. So
+  the motion blur and after-image are upscaled with the scene. The upscalers see them as part of
+  the picture, and DLSS showed no ghosting from it in these runs.
+- The second texture each tile's composite goes to (01A6A000 in the trace, the last frame's
+  composite for the after-image) is stretched from the render size, not upscaled.
+- The quarter-size pass is drawn at its own size (320x180 at 16:9), not scaled with the render
+  resolution.
+- Parallel runs of the same replay drift apart by a few frames, so the upscaled captures and the
+  native capture show nearby rather than identical views.

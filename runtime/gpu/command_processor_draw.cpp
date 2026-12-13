@@ -928,6 +928,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // Per-object motion: scene draws that write depth, unblended, take the motion variants and
     // write the motion target too. Blended draws (glass, smoke, particles) and those that write
     // no depth (shadow volumes, decals) leave the motion of what is behind them.
+    NoteSceneSurface(prim, desc);
     const bool scaled = ScaledDraw();
     const bool scene_draw = scaled || SceneDraw();
     bool motion = false;
@@ -1048,10 +1049,11 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // the logical target; PA_SU_VTX_CNTL.pix_center 0 (D3D) puts pixel centres on integers.
     const uint32_t vte = R(PA_CL_VTE_CNTL);
     // A clear through another MSAA view of the logical surface's eDRAM: its pixels are scaled
-    // into the logical target's (SurfaceViewScale; viewport below, scissor further down).
+    // into the logical target's (SurfaceViewScale; viewport below, scissor further down), at
+    // the render resolution too: there, unmapped, the tile clear through the 4xMSAA view left
+    // render pixels 213-427 of each tile (Quality) holding the last frame's colour and depth.
     float view_kx = 1.0f, view_ky = 1.0f;
-    if (!scaled)
-        SurfaceViewScale(prim, desc, view_kx, view_ky);
+    SurfaceViewScale(prim, desc, view_kx, view_ky);
     float scale[3], offset[3];
     for (uint32_t a = 0; a < 3; a++)
     {
@@ -1067,7 +1069,11 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     const float ndc_scale[4] = {2.0f * scale[0] * view_kx / W, -2.0f * scale[1] * view_ky / H, scale[2], 0.0f};
     float ndc_offset[4] = {2.0f * (offset[0] + half) * view_kx / W - 1.0f, 1.0f - 2.0f * (offset[1] + half) * view_ky / H, offset[2],
                            0.0f};
-    if (scaled ? prim != 0x08 : JitterDraw(prim))
+    // Screen-space passes drawn with the scene (no depth test: Condemned 2's per-tile glow and
+    // motion-blur composite, pixel shader 588A.., which also reads the last frame's composite)
+    // are not moved: they sample the already jittered scene, and moved they shifted the
+    // after-image a little more each frame.
+    if ((scaled ? prim != 0x08 : JitterDraw(prim)) && desc.depth_test)
     {
         // Moves the picture by m_jitter render pixels (+x right, +y down): clip xy += offset * w.
         ndc_offset[0] += 2.0f * m_jitter[0] / RW;
@@ -1177,8 +1183,12 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         shifted[0] += 2.0f * float(dx) / W;
         memcpy(&shared[76], shifted, 16); // c19
         m_device->SetConstants(Rhi::ConstantBlock::Shared, shared, sizeof(shared));
-        m_device->SetScissor(std::min(scissor.left + dx, int32_t(W)), scissor.top, std::min(scissor.right + dx, int32_t(W)),
-                             scissor.bottom);
+        // (At the render resolution the shift is scaled too: shifted by logical pixels, the
+        // second 21:9 tile's clear (x 544, DLSS Quality) started at render pixel 544, not 363,
+        // and a strip of the quarter-size pass drawn before the scene stayed in the picture.)
+        const Rhi::Rect logical_shifted{std::min(left + dx, int32_t(W)), top, std::min(right + dx, int32_t(W)), bottom};
+        const Rhi::Rect shifted_scissor = scaled ? ScaleRect(logical_shifted) : logical_shifted;
+        m_device->SetScissor(shifted_scissor.left, shifted_scissor.top, shifted_scissor.right, shifted_scissor.bottom);
         if (g.indexed)
             m_device->DrawIndexed(g.count, int32_t(g.base_vertex));
         else
@@ -1655,8 +1665,7 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     else if (scaled)
     {
         // Into the render-size copy; once the scene colour is complete it is upscaled into the
-        // logical-size texture (or stretched, if the upscaler could not run). Other full-size
-        // colour resolves of the scene are stretched at once.
+        // logical-size texture (or stretched, if the upscaler could not run).
         if (rt.low == nullptr || rt.low->Width() != m_render_size[0] || rt.low->Height() != m_render_size[1])
         {
             Rhi::TextureDesc td;
@@ -1672,8 +1681,10 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
             m_device->CopyTexture(*rt.low, uint32_t(read_rect.left), uint32_t(read_rect.top), *m_rt, uint32_t(read_rect.left), uint32_t(read_rect.top),
                                   uint32_t(read_rect.right - read_rect.left), uint32_t(read_rect.bottom - read_rect.top));
             const bool was_resolved = m_scene_resolved;
-            NoteSceneColourResolve(base, lx0, lx1);
-            if (base != m_scene_colour_base)
+            NoteSceneColourResolve(base, lx0, lx1, copy_control);
+            // Other resolves (and the scene texture's own, before its tiles are complete: the
+            // tiles' post-processing samples it) are stretched at once.
+            if (base != m_scene_colour_base || !m_scene_resolved)
                 Stretch(*rt.texture, rect, *rt.low, read_rect);
             else if (!was_resolved && m_scene_resolved && !UpscaleScene(*rt.texture, *rt.low))
                 Stretch(*rt.texture, Rhi::Rect{0, 0, int32_t(RenderWidth()), int32_t(RenderHeight())}, *rt.low,
@@ -1691,7 +1702,7 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
         if (pitch == RenderWidth() && height == RenderHeight())
         {
             const bool was_resolved = m_scene_resolved;
-            NoteSceneColourResolve(base, lx0, lx1);
+            NoteSceneColourResolve(base, lx0, lx1, copy_control);
             if (!was_resolved && m_scene_resolved && m_upscaler != nullptr && base == m_scene_colour_base)
                 UpscaleScene(*rt.texture, *rt.texture);
             if (!was_resolved && m_scene_resolved && base == m_scene_colour_base)
@@ -1704,12 +1715,20 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     ClearAfterResolve(copy_control, read_rect);
 }
 
-// The frame's first full-size colour resolve is the scene's (gameplay: three 640-pixel tiles,
-// (0-640), (576-1216), (1152-1728), each resolved to the same texture); the scene is complete
-// once those resolves cover the width from x = 0.
-void CommandProcessor::NoteSceneColourResolve(uint32_t base, int32_t left, int32_t right)
+// Where the 3D scene ends (Condemned 2, Rock Bottom, --trace-draws): the frame is drawn in
+// predicated tiles (16:9: x 0-640 and 608-1280; 21:9: three, 544 apart). Each tile draws its
+// scene, resolves it (copy control 00100040, no clear) and runs its own post-processing on it
+// (glow, motion blur: pixel shaders 55D3.., 588A..); the tile ends with the motion-blur
+// composite resolved back over the scene texture with colour and depth cleared (copy control
+// 00100340, the tile's last resolve). The bloom chain, the final composite and the HUD follow, over the whole screen.
+// So the scene (with its post-processing) is complete once those clearing resolves of one
+// full-size texture cover the width from x = 0; the upscaler takes it there, and the passes
+// before run at the render resolution.
+void CommandProcessor::NoteSceneColourResolve(uint32_t base, int32_t left, int32_t right, uint32_t copy_control)
 {
     if (m_scene_resolved)
+        return;
+    if ((copy_control & 0x100) == 0) // RB_COPY_CONTROL color_clear_enable: not a tile's last resolve
         return;
     if (m_scene_colour_base == 0)
         m_scene_colour_base = base;
@@ -1729,11 +1748,41 @@ bool CommandProcessor::SceneDraw() const
     return (m_jitter_on || m_upscaler != nullptr) && SceneCameraDraw();
 }
 
+// The row width (pixels across, MSAA samples counted as in SurfaceViewScale) of the colour
+// surface being drawn.
+uint32_t CommandProcessor::SurfaceRow() const
+{
+    const uint32_t surface = R(Reg::RB_SURFACE_INFO);
+    const uint32_t pitch = surface & 0x3FFF, msaa = std::min((surface >> 16) & 3, 2u);
+    return pitch * (msaa == 2 ? 2u : 1u);
+}
+
+// The scene's surfaces: those that depth-tested triangles are drawn on with the window scissor
+// covering the screen's height. Condemned 2 also draws its objects with the scene camera at
+// quarter size before the scene (Rock Bottom, 16:9: surface 05000140, pitch 320, no MSAA,
+// scissor (0,0)-(320,184), resolved to the 320x180 texture that the motion-blur composite
+// reads), after clearing that surface with the window scissor wide open. Taken for scene draws,
+// they were drawn at the render resolution into a texture resolved at full size, and the
+// composite smeared the picture under every upscaler.
+void CommandProcessor::NoteSceneSurface(uint32_t prim, const Rhi::PipelineDesc& desc)
+{
+    if (prim == 0x08 || !desc.depth_test)
+        return;
+    const uint32_t top = (R(Reg::PA_SC_WINDOW_SCISSOR_TL) >> 16) & 0x3FFF, bottom = (R(Reg::PA_SC_WINDOW_SCISSOR_BR) >> 16) & 0x3FFF;
+    if (top != 0 || bottom < RenderHeight())
+        return;
+    if (m_scene_rows.insert(SurfaceRow()).second)
+        LOG_GPU(INFO, "Scene surface: rows %u pixels wide (surface %08X)", SurfaceRow(), R(Reg::RB_SURFACE_INFO));
+}
+
 bool CommandProcessor::SceneCameraDraw() const
 {
     // PA_SC_WINDOW_SCISSOR_TL/BR y (bits 16-29), logical coordinates as in RenderDraw.
     const uint32_t top = (R(Reg::PA_SC_WINDOW_SCISSOR_TL) >> 16) & 0x3FFF, bottom = (R(Reg::PA_SC_WINDOW_SCISSOR_BR) >> 16) & 0x3FFF;
     if (m_scene_resolved || top != 0 || bottom < RenderHeight())
+        return false;
+    // Only on the scene's own surface (or a view of it): see NoteSceneSurface.
+    if (m_scene_rows.count(SurfaceRow()) == 0)
         return false;
     if (m_scene_camera < 0)
     {
@@ -2429,6 +2478,12 @@ bool CommandProcessor::UpscaleScene(Rhi::Texture& scene, Rhi::Texture& input)
     if (!m_upscaler->Dispatch(p))
         return false;
     m_device->CopyTexture(scene, 0, 0, *m_upscaled, 0, 0, scene.Width(), scene.Height());
+    // The upscalers' output alpha is not the scene's: FSR and XeSS write 1. Condemned 2 keeps
+    // its glow in the scene colour's alpha (written by the per-tile glow passes, read by the
+    // bloom downsample, pixel shader F119.., from the scene texture): at 1 the whole picture
+    // bloomed into a white haze. The scene's alpha is stretched from the render size instead.
+    Stretch(scene, Rhi::Rect{0, 0, int32_t(scene.Width()), int32_t(scene.Height())}, input,
+            Rhi::Rect{0, 0, int32_t(input.Width()), int32_t(input.Height())}, true);
     m_upscaler_reset = false;
     if (m_upscaled_frames++ == 0)
         LOG_GPU(INFO, "Upscaler: first upscaled frame (VdSwap #%llu)", static_cast<unsigned long long>(m_last_swap + 1));
@@ -2496,7 +2551,8 @@ Out main(float4 pos : SV_Position)
 // Bilinear stretch by a pass over target_rect: target pixel centre t maps to source position
 // (t - target origin) * (source size / target size) + source origin, its four texels read with
 // Load (no sampler) and clamped to source_rect.
-void CommandProcessor::Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect)
+void CommandProcessor::Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect,
+                               bool alpha_only)
 {
     if (target_rect.right <= target_rect.left || target_rect.bottom <= target_rect.top || source_rect.right <= source_rect.left ||
         source_rect.bottom <= source_rect.top)
@@ -2536,12 +2592,16 @@ float4 main(float4 pos : SV_Position) : SV_Target
         desc.vertex_shader = &vs;
         desc.pixel_shader = &ps;
         if (m_device->CompileShader(kVertex, false, vs, error) && m_device->CompileShader(kPixel, true, ps, error))
+        {
             m_stretch = m_device->CreatePipeline(desc);
+            desc.write_mask = 0x8;
+            m_stretch_alpha = m_device->CreatePipeline(desc);
+        }
         else
             LOG_GPU(ERROR, "Stretch shader compilation failed:\n%s", error.c_str());
-        m_stretch_failed = m_stretch == nullptr;
+        m_stretch_failed = m_stretch == nullptr || m_stretch_alpha == nullptr;
     }
-    if (m_stretch == nullptr)
+    if (m_stretch == nullptr || m_stretch_alpha == nullptr)
         return; // logged above
     const float sx = float(source_rect.right - source_rect.left) / float(target_rect.right - target_rect.left);
     const float sy = float(source_rect.bottom - source_rect.top) / float(target_rect.bottom - target_rect.top);
@@ -2553,7 +2613,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     m_device->SetViewport(0.0f, 0.0f, float(target.Width()), float(target.Height()));
     m_device->SetScissor(target_rect.left, target_rect.top, std::min(target_rect.right, int32_t(target.Width())),
                          std::min(target_rect.bottom, int32_t(target.Height())));
-    m_device->SetPipeline(*m_stretch);
+    m_device->SetPipeline(alpha_only ? *m_stretch_alpha : *m_stretch);
     m_device->SetConstants(Rhi::ConstantBlock::Vertex, constants, sizeof(constants));
     m_device->SetConstants(Rhi::ConstantBlock::Pixel, constants, sizeof(constants));
     m_device->SetConstants(Rhi::ConstantBlock::Shared, shared, sizeof(shared));

@@ -9,6 +9,8 @@
 // the RHI (command_processor_draw.cpp) into one logical render target; the last resolved
 // texture is the frame to present.
 
+#include <set>
+
 #include "kernel_video.h"
 #include "log.h"
 #include "button_glyphs.h"
@@ -178,7 +180,8 @@ private:
     // at a lower render resolution, see m_scaled).
     void PackDepth(Rhi::Texture& target, Rhi::Texture& depth_target, const Rhi::Rect& rect, float scale_x = 1.0f, float scale_y = 1.0f);
     // Bilinear copy of source_rect of source into target_rect of target (a render target).
-    void Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect);
+    void Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect,
+                 bool alpha_only = false);
     bool ReadVertexBuffer(uint32_t fetch_constant, std::vector<uint8_t>& out);
     // Bindless index of the texture; kind: 0 2D, 1 3D, 2 cube (its slot group in the shared
     // constants: s{n}_Texture2D/3D/CubeDescriptorIndex).
@@ -360,6 +363,7 @@ private:
     std::map<std::string, std::unique_ptr<Rhi::Pipeline>> m_pipelines;    // by pipeline description
     std::unique_ptr<Rhi::Pipeline> m_depth_pack;                          // depth resolve packing pass
     bool m_depth_pack_failed = false;
+    std::unique_ptr<Rhi::Pipeline> m_stretch_alpha;                       // Stretch's pass, alpha only
     std::unique_ptr<Rhi::Pipeline> m_stretch;                             // Stretch's pass
     bool m_stretch_failed = false;
     std::set<std::string> m_logged_once;
@@ -376,7 +380,10 @@ private:
     bool JitterDraw(uint32_t prim) const;
     bool SceneDraw() const; // JitterDraw without the primitive test
     bool SceneCameraDraw() const; // SceneDraw whether or not jitter or an upscaler is on
-    void NoteSceneColourResolve(uint32_t base, int32_t left, int32_t right);
+    uint32_t SurfaceRow() const;
+    void NoteSceneSurface(uint32_t prim, const Rhi::PipelineDesc& desc);
+    std::set<uint32_t> m_scene_rows; // row widths of the scene's surfaces (NoteSceneSurface)
+    void NoteSceneColourResolve(uint32_t base, int32_t left, int32_t right, uint32_t copy_control);
     bool m_jitter_on = false;          // --jitter (also on while an upscaler is)
     uint32_t m_jitter_index = 0;
     float m_jitter[2] = {};
