@@ -515,7 +515,18 @@ private:
     // target as it is before the light's draws (m_light_before); ShadowLightDraw notes them;
     // once they are over FlushShadowLight copies the result (m_light_after) and writes
     // lerp(before, after, 1 - mask) back, whatever the draws' blending.
-    bool TraceShadowSoft(const Video::SceneLight& light, const Rhi::Rect& scissor, uint8_t ref, float width, float height);
+    bool TraceShadowSoft(const Video::SceneLight& light, const Rhi::Rect& scissor, uint8_t ref, float width, float height,
+                         bool pass = false);
+    // Condemned 2's lights (docs/phase5-rt.md, hybrid RT): no shadow volumes; each light adds
+    // its light in a run of additive draws (ONE + ONE, depth tested, not written), the world
+    // geometry's with the light's world position in vertex constant 212. The first such draw
+    // of a light starts a soft-shadow group (pass = true) over its tile: the light's draws are
+    // weighed by its traced visibility, and the baked lighting of the base pass is left alone.
+    void RtLightPassDraw(const Rhi::PipelineDesc& desc, const uint32_t* vs_constants, const Rhi::Rect& scissor, float width,
+                         float height);
+    static bool LightPassDraw(const Rhi::PipelineDesc& desc);
+    uint64_t m_pass_groups = 0, m_pass_unknown = 0;
+    float m_pass_light[3] = {};
     bool ShadowLightDraw(const Rhi::PipelineDesc& desc, uint8_t stencil_ref, const Rhi::Rect& scissor);
     void FlushShadowLight();
     // Fills query (camera, clip to world, a depth copy of rect); false if it cannot.
@@ -557,6 +568,7 @@ private:
     {
         bool active = false;
         uint8_t ref = 0;
+        bool pass = false; // a light pass's group (RtLightPassDraw), not a stencil group
         Rhi::Rect rect;  // traced (the mask's pixels)
         Rhi::Rect drawn; // the light's draws' scissors, together (they may reach past rect)
         Rhi::Texture* mask = nullptr;

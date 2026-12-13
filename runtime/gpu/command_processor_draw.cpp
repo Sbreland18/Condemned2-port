@@ -1084,7 +1084,12 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     memcpy(&shared[76], ndc_offset, 16); // c19
     // Ray-traced reflections (xenos_shader_common.h): scene draws whose pixel shader samples a
     // cube map trace the reflection ray instead and take the colour of the surface it hits.
-    if (m_rt_reflections && m_observer != nullptr && ps.translation.samples_cube && (scene_draw || SceneCameraDraw()) &&
+    // Not in additive (ONE + ONE) draws: in Condemned 2 those are the per-light passes, whose
+    // cube map is looked up along the light's direction (the light's own cube), not a reflected
+    // view ray; traced, the lamp-lit bricks of Rock Bottom turned yellow. The reflective
+    // materials (a reflect() of the view ray, then tfetchCube) draw unblended.
+    const bool additive = desc.blend && desc.src == Rhi::BlendFactor::One && desc.dst == Rhi::BlendFactor::One;
+    if (m_rt_reflections && m_observer != nullptr && ps.translation.samples_cube && !additive && (scene_draw || SceneCameraDraw()) &&
         RtReflectionsBound(RW, RH))
         shared[69] |= 4; // SPEC_CONSTANT_RT_REFLECTIONS
 
@@ -1134,6 +1139,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // Ray-traced shadows: shadow volumes whose stencil the traced pass has written are not drawn.
     if (m_rt_shadows && m_observer != nullptr && RtShadowDraw(desc, depth_control, stencil_ref, vs_constants, scissor, RW, RH))
         return; // VERIFIED_NOOP: the traced stencil pass wrote what this shadow volume would have.
+    // Condemned 2's light passes: a light's first draw starts its traced group.
+    if (m_rt_shadows && m_observer != nullptr)
+        RtLightPassDraw(desc, vs_constants, scissor, RW, RH);
     // Element masks: after the scene's resolve, a draw that reads no resolved texture is the
     // HUD's; the first in a tile copies the picture before it (element_masks.h).
     if (m_scene_resolved && desc.write_mask != 0 && Port::Config::Get().MasksWanted())
@@ -1237,6 +1245,22 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
                 R(RB_SURFACE_INFO),
                 static_cast<unsigned long long>(m_vs), c(255, 0), c(255, 1),
                 c(255, 2), c(255, 3), c(0, 0), c(0, 1), c(0, 2), c(0, 3), c(3, 0), c(3, 1), c(3, 2), c(3, 3));
+        // Lighting passes (docs/phase5-rt.md, hybrid RT): the blend, and any constant that holds
+        // one of the frame's lights' world positions bit for bit (world geometry's light draws).
+        std::vector<Video::SceneLight> lights;
+        Video::GetSceneLights(m_last_swap + 1, lights);
+        std::string found;
+        for (size_t l = 0; l < lights.size(); l++)
+            for (uint32_t n = 0; n < 256; n++)
+            {
+                if (memcmp(&vs_constants[4 * n], lights[l].position, 12) == 0)
+                    found += " light " + std::to_string(l) + " in VS c" + std::to_string(n) + ";";
+                if (memcmp(&ps_constants[4 * n], lights[l].position, 12) == 0)
+                    found += " light " + std::to_string(l) + " in PS c" + std::to_string(n) + ";";
+            }
+        LOG_GPU(INFO, "    blend %d (src %d dst %d op %d), depth test %d write %d, write mask %X, PS %016llX;%s", desc.blend ? 1 : 0,
+                int(desc.src), int(desc.dst), int(desc.op), desc.depth_test ? 1 : 0, desc.depth_write ? 1 : 0, desc.write_mask,
+                static_cast<unsigned long long>(m_ps), found.c_str());
     }
 }
 
@@ -2890,7 +2914,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
 }
 
 bool CommandProcessor::TraceShadowSoft(const Video::SceneLight& light, const Rhi::Rect& scissor, uint8_t ref, float width,
-                                       float height)
+                                       float height, bool pass)
 {
     FlushShadowLight(); // the previous group's, if its draws were the last thing drawn
     if (m_shadow_composite_failed || m_depth == nullptr || m_rt == nullptr)
@@ -2962,7 +2986,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     }
     TraceQuery query;
     query.light = light;
-    query.soft = true;
+    query.soft = !pass || m_rt_soft_shadows; // a light pass's group: hard shadows unless RtSoftShadows
     if (!MakeTraceQuery(scissor, width, height, query))
         return false;
     Rhi::Texture* mask = m_observer->TraceShadows(query);
@@ -2979,6 +3003,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     }
     m_shadow_light = {};
     m_shadow_light.active = true;
+    m_shadow_light.pass = pass;
     m_shadow_light.ref = ref;
     m_shadow_light.rect = scissor;
     m_shadow_light.mask = mask;
@@ -2988,10 +3013,62 @@ float4 main(float4 pos : SV_Position) : SV_Target
     return true;
 }
 
+bool CommandProcessor::LightPassDraw(const Rhi::PipelineDesc& desc)
+{
+    return desc.blend && desc.src == Rhi::BlendFactor::One && desc.dst == Rhi::BlendFactor::One && desc.op == Rhi::BlendOp::Add &&
+           desc.depth_test && !desc.depth_write && desc.write_mask != 0 && !desc.stencil_test;
+}
+
+void CommandProcessor::RtLightPassDraw(const Rhi::PipelineDesc& desc, const uint32_t* vs_constants, const Rhi::Rect& scissor,
+                                       float width, float height)
+{
+    if (m_scene_resolved || !LightPassDraw(desc))
+        return;
+    const uint64_t frame = m_last_swap + 1;
+    if (m_shadow_lights_frame != frame)
+    {
+        m_shadow_lights_frame = frame;
+        Video::GetSceneLights(frame, m_shadow_lights);
+        m_shadow_camera = Video::GetSceneCamera(frame, m_shadow_camera_data) &&
+                          SceneBuffers::ClipToEyeRelativeWorld(m_shadow_camera_data, m_shadow_clip_to_world);
+    }
+    constexpr uint32_t kLightPos = 212; // k_vObjectSpaceLightPos for world geometry (traced in Rock Bottom)
+    const Video::SceneLight* light = nullptr;
+    for (const Video::SceneLight& l : m_shadow_lights)
+        if (l.type != Video::SceneLight::Type::Directional && l.inv_radius > 0.0f &&
+            memcmp(&vs_constants[4 * kLightPos], l.position, sizeof(l.position)) == 0)
+        {
+            light = &l;
+            break;
+        }
+    if (light == nullptr)
+    {
+        // An object's draw (the light in its own space): it belongs to the group running, if any.
+        if (!m_shadow_light.active)
+            m_pass_unknown++;
+        return;
+    }
+    const Rhi::Rect& t = m_shadow_light.rect;
+    if (m_shadow_light.active && m_shadow_light.pass && memcmp(m_pass_light, light->position, sizeof(m_pass_light)) == 0 &&
+        scissor.left >= t.left && scissor.top >= t.top && scissor.right <= t.right && scissor.bottom <= t.bottom)
+        return; // the same light, the same tile
+    if (!TraceShadowSoft(*light, scissor, 0, width, height, true))
+        return;
+    memcpy(m_pass_light, light->position, sizeof(m_pass_light));
+    ShadowLightDraw(desc, 0, scissor); // this draw is the group's first
+    if ((++m_pass_groups % 3000) == 1)
+        LOG_GPU(INFO, "Ray-traced shadows: %llu light passes traced (%s, %s); %llu light draws before any known light",
+                static_cast<unsigned long long>(m_pass_groups), m_rt_soft_shadows ? "soft" : "hard",
+                light->type == Video::SceneLight::Type::Point ? "point light" : "projector",
+                static_cast<unsigned long long>(m_pass_unknown));
+}
+
 bool CommandProcessor::ShadowLightDraw(const Rhi::PipelineDesc& desc, uint8_t stencil_ref, const Rhi::Rect& scissor)
 {
-    if (!m_shadow_light.active || desc.write_mask == 0 || !desc.stencil_test || desc.front.func != Rhi::CompareFunc::Equal ||
-        stencil_ref != m_shadow_light.ref)
+    if (!m_shadow_light.active || desc.write_mask == 0)
+        return false;
+    if (m_shadow_light.pass ? !LightPassDraw(desc)
+                            : (!desc.stencil_test || desc.front.func != Rhi::CompareFunc::Equal || stencil_ref != m_shadow_light.ref))
         return false;
     Rhi::Rect& d = m_shadow_light.drawn;
     if (m_shadow_light.draws++ == 0)
@@ -3047,9 +3124,15 @@ bool CommandProcessor::RtReflectionsBound(float width, float height)
         ReflectionQuery query;
         query.width = width;
         query.height = height;
-        if (m_device->RasterRayQueries() && Video::GetSceneCamera(frame, query.camera) &&
-            SceneBuffers::ClipToEyeRelativeWorld(query.camera, query.clip_to_world))
+        const bool queries = m_device->RasterRayQueries();
+        const bool camera = queries && Video::GetSceneCamera(frame, query.camera) &&
+                            SceneBuffers::ClipToEyeRelativeWorld(query.camera, query.clip_to_world);
+        if (camera)
             m_reflection_ok = m_observer->ReflectionBindings(query, m_reflection_bindings);
+        static uint64_t s_failed = 0;
+        if (!m_reflection_ok && (s_failed++ % 600) == 0)
+            LOG_GPU(INFO, "Ray-traced reflections: not bound this frame (%s)",
+                    !queries ? "no ray queries in raster shaders" : !camera ? "no scene camera" : "no traced scene yet");
     }
     // Every such draw binds them again: the device starts each of its frames with none.
     if (m_reflection_ok)

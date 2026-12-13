@@ -134,3 +134,84 @@ window has focus. Keys, the wheel and the pad work as before.
 
 **Limits.** At a real desk, where the mouse is captured for play, the release on opening and the
 retake on closing are for the owner to try. Scripted runs start with the mouse free.
+
+## Milestone 4: Geometry (BLAS from the frame's draws, static cache)
+
+**What it does.** This milestone reuses the Condemned port's geometry code unchanged:
+- one BLAS of the frame's draws, captured through stream output of the translated vertex shaders;
+- the static cache of still geometry.
+
+What had to be checked is that Condemned 2's draws reach it whole.
+
+**Verified** (Rock Bottom, `walk2.txt` script, RTX 5090, 1280x720):
+- `--rt-view normals`, `depth` and `draws` (`build\p49`): the traced scene matches the raster frame
+  draw for draw. That covers the alley walls, the fire escape, the bins, the TVs, the man and the
+  rat.
+- Log: "BLAS of 28434 triangles from 91 draws, TLAS of 1 instance, 2 lights".
+- Log: "Static cache: 220 draws kept in 113 chunks, 5.4 MB".
+- Vulkan (`build\p49\vk`, `Backend = vulkan`): the same `draws` view, and a BLAS of 28434
+  triangles from 91 draws.
+- A raster-only run (`build\p48\point`) logs no BLAS, TLAS, NRD or NRC line.
+
+## Milestone 5: Hybrid ray tracing (shadows, AO, GI, reflections)
+
+**How Condemned 2 lights a frame** (`--trace-draws`, `build\p49\trace`):
+- No shadow volumes and no shadow maps in Rock Bottom.
+- Each tile starts with an opaque base pass: the baked light maps, depth written.
+- Then each dynamic light adds its light in a run of additive draws: ONE + ONE, depth tested and
+  not written, no stencil.
+- In world geometry's draws, the light's world position sits in vertex constant 212
+  (`k_vObjectSpaceLightPos`), bit for bit equal to the captured light (milestone 1).
+- One traced frame had 753 draws:
+  - 384 additive;
+  - 210 holding a captured light's position;
+  - 315 opaque;
+  - 36 alpha-blended;
+  - 18 of another blend.
+
+**Shadows (`RtShadows`).**
+- **Grouping:** the first additive draw carrying a known light starts a soft-shadow group over
+  its tile (`CommandProcessor::RtLightPassDraw`). That light's following additive draws, including
+  objects' draws, which carry the light in their own space, join the group.
+- **Compositing:** when the group ends, the frame is written back as
+  lerp(before, after, traced visibility).
+- **Only the dynamic light is shadowed.** The base pass's baked light is left alone, as the
+  coordinator asked: nothing darkens twice.
+- **Soft or hard:** soft shadows (SIGMA) follow `RtSoftShadows`; hard shadows otherwise.
+
+**AO and GI (`RtAo`, `RtGi`).** The Condemned port's code applies them at the first blended draw
+after a tile's base pass, which in Condemned 2 is just before its lights.
+- AO: contact darkening under the bins, the TVs and the man's feet.
+- GI (ReSTIR, NRD ReBLUR): sampling finds the frame's 2–3 lights.
+
+**Reflections (`RtReflections`).**
+- 30 of the level's 71 pixel shaders sample a cube map, but most of them draw additively, in the
+  light passes.
+- There, the lookup is along the light's direction: it is the light's own cube.
+- Traced as reflections, they turned the lamp-lit bricks yellow.
+- The fix: additive draws are not traced. The opaque reflective materials, which do
+  reflect(view) → tfetchCube, still are.
+
+**Verified** (RTX 5090, 1280x720, `walk2.txt`; frame times over the level walk, `--frame-log`):
+
+| Run | fps | 1% low | GPU ms |
+|---|---|---|---|
+| `RtShadows` (`build\p50\shad`) | 163.6 | 121.9 | 2.00 |
+| `RtAo` | 166.7 | 123.4 | 3.26 |
+| `RtGi` | 161.3 | 120.7 | 2.09 |
+| `RtReflections` | 166.8 | 128.1 | 1.40 |
+| All four, D3D12 (`build\p50\all_d3d12`) | 159.9 | 119.4 | 4.62 |
+| All four, Vulkan (`build\p50\all_vulkan`) | 119.9 | 77.4 | 4.98 |
+
+- Log: "Ray-traced shadows: 21001 light passes traced (soft, projector)".
+- The man, the bin and the rat now cast shadows from the lamp; the game had none
+  (`out\rt_shadows_rock_bottom.png`, not committed).
+- D3D12 and Vulkan draw the same frame.
+- The 55 ERROR lines in each log are the `--timeout` thread dump, the same in every run.
+
+**Limits.**
+- An object's light draws that come before any world draw of the same light are not shadowed
+  (78,123 such draws over the D3D12 run).
+- Vulkan is about 40 fps slower than D3D12 at the same GPU time, so the cost is on the CPU; it is
+  left for the profiling item.
+- Later levels may use shadow maps or volumes (open item).
