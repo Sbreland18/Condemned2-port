@@ -217,3 +217,45 @@ accepted and ignored in old `graphics.ini` files.
   (`CameraMeleeDamage*`) is left as the game has it.
 - Applied at the next start (the variables are created once); the PC Settings menu (milestone 8)
   will say so.
+
+## Milestone 5: achievements
+
+**What it does.** The title's 38 achievements (1000 G) come from its own XDBF; unlocks are kept per
+profile in `<save dir>\profile\534507EF\achievements.json`, shown with the Xbox 360-style pop-up,
+and listed in the case-file overlay (F4, or Back + L3). The 14 multiplayer-only achievements
+(375 G) say **MULTIPLAYER ONLY** while locked, and the totals show what offline play can earn
+(625 G).
+
+**How.**
+- The XDBF is the xex resource `534507EF` (language 1, English); the parser, store, pop-up and
+  list were carried over from the Condemned port (host code).
+- The game unlocks through `sub_82651860(count r3, entries r4, overlapped r5)`: it stores r3 / r4
+  at r1+80 / r1+84 and calls `XMsgStartIORequest(251, 0xB0008, r1+80, 8)` (`lis r4,11`,
+  `ori r4,r4,8`, `li r7,8`). Its one caller, `sub_82433B28` (a virtual of the achievement
+  manager), passes count 1 and the entry at its object +40: the user index (`lwz r11,80(r31)`)
+  and the id from `sub_8240F7B8` (the game's own key mapped through the table at [0x8293526C]).
+  The XGI 0xB0008 handler (`kernel_xam_misc.cpp`) reads that layout.
+- The earned state is read back through `XamUserCreateAchievementEnumerator` (wrapper
+  `sub_82651AE8`, caller `sub_82433C70`): 38 items from offset 0, 50 per call, all details.
+- Multiplayer-only, by each achievement's own text in the XDBF: 10 Brick Wall, 15 Collector,
+  17 Defender, 26 Just The Facts, 29 Magellan, 30 A La Mode, 31 MP Overachiever, 33 Punch Drunk,
+  34 Restraint... Not, 35 Rush Champ, 36 Serial Killer, 37 SKX, 39 Survivor King, 42 Sidekick
+  (`achievements_xex.cpp`). Online play is not implemented (Phase 3).
+- New runner option `--show-achievements S` opens the list at S seconds, for captures.
+
+**Verified** (RTX 5090, D3D12, `build\p35`, scratch save):
+- Log: "Achievements: 38 in the title's XDBF (1000 Gamerscore, 38 with icons; 625 G reachable
+  offline); 0 earned on this profile", then "XamUserCreateAchievementEnumerator: 38
+  achievements from 0, 50 per call, detail flags FFFFFFFF" at boot and again at the main menu.
+- `--test-achievement 40@3,10@4 --show-achievements 9 --capture-output …@12`: "Achievement
+  unlocked: 40 "Trooper" (30 G)", "… 10 "Brick Wall" (10 G)"; the capture shows the pop-up with
+  the game's icon and the list with "2 / 38 EARNED 40 / 1000 G (625 G OFFLINE)", the earned row
+  stamped with its time, the locked rows greyed.
+- `achievements` ctest (synthetic XDBF) gains the offline-total check. Builds: 0 warnings;
+  ctest passes on both builds.
+
+**Limits:**
+- No achievement can be earned by the scripted input in Rock Bottom's opening, so the game's own
+  call (`sub_82433B28` → XGI 0xB0008) was checked from its code, not seen firing; the handler is
+  the one the store and pop-up use.
+- The pause-menu Achievements button belongs to the Scaleform menu work (milestone 8).

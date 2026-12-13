@@ -10,6 +10,22 @@
 
 namespace Achievements
 {
+    namespace
+    {
+        // Condemned 2 (534507EF): achievements earned only in multiplayer, by their own text in
+        // the XDBF's English strings (name | locked description): 10 Brick Wall "MP - Block it
+        // away!", 15 Collector "Scan the MP goodies...", 17 Defender "MP Defense...", 26 Just
+        // The Facts "MP Crime Scene Goodness", 29 Magellan "Explore all maps more than once!"
+        // (the maps of the title's Game World context: the multiplayer maps), 30 A La Mode
+        // "You've tasted each Multiplayer mode 5 times.", 31 MP Overachiever "Win a Deathmatch
+        // game...", 33 Punch Drunk "MP - Duke of Queensbury Rules Only", 34 Restraint... Not
+        // "Win Crime Scene games as SCU...", 35 Rush Champ "...in Bum Rush", 36 Serial Killer
+        // "...in MP", 37 SKX "...Other players with the serial killer achievement", 39 Survivor
+        // King "Bum Rush Survivor...", 42 Sidekick "...in Crime Scene mode". Online play is not
+        // implemented (Phase 3), so these cannot be earned; the list says so.
+        constexpr uint16_t kCondemned2Multiplayer[] = {10, 15, 17, 26, 29, 30, 31, 33, 34, 35, 36, 37, 39, 42};
+    }
+
     void Load()
     {
         const uint32_t title_id = GuestMemory::TitleId();
@@ -29,6 +45,10 @@ namespace Achievements
             LOG_KERNEL(ERROR, "Achievements: XDBF at %08X (%u bytes) not read: %s", address, size, error.c_str());
             return;
         }
+        if (title_id == 0x534507EF)
+            for (Info& a : list)
+                for (const uint16_t id : kCondemned2Multiplayer)
+                    a.multiplayer = a.multiplayer || a.id == id;
         uint32_t total = 0;
         size_t icons = 0;
         for (const Info& a : list)
@@ -39,8 +59,8 @@ namespace Achievements
         size_t earned = 0;
         for (const Info& a : List())
             earned += UnlockTime(a.id) != 0 ? 1 : 0;
-        LOG_KERNEL(INFO, "Achievements: %zu in the title's XDBF (%u Gamerscore, %zu with icons); %zu earned on this profile (%s)",
-                   count, total, icons, earned, file.string().c_str());
+        LOG_KERNEL(INFO, "Achievements: %zu in the title's XDBF (%u Gamerscore, %zu with icons; %u G reachable offline); %zu earned on this profile (%s)",
+                   count, total, icons, OfflineGamerscore(), earned, file.string().c_str());
     }
 
 }

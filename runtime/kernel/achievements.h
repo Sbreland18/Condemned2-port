@@ -2,17 +2,17 @@
 // Achievements (CLAUDE.md §5.2 "Achievement Shim & Metadata Parser", §5.5 pop-ups).
 //
 // The list comes from the title's XDBF/SPA data, the XEX resource named after the title id
-// ("534507D2" for Condemned): an XDBF database whose metadata entry 'XACH' lists each
+// ("534507EF" for Condemned 2): an XDBF database whose metadata entry 'XACH' lists each
 // achievement (id, string ids, image id, Gamerscore, flags), with the strings in the 'XSTR'
 // table of the language and the icons (PNG) in the image namespace. Layouts: XenonUtils
-// xdbf.h (XenonRecomp), checked against Condemned's own data: 50 achievements, 64x64 RGBA PNG
-// icons, English strings.
+// xdbf.h (XenonRecomp), checked against Condemned 2's own data: 38 achievements (1000 G) with
+// PNG icons, English strings (language 1).
 //
 // The title unlocks one through XUserWriteAchievements (XGI message 0xB0008, buffer {u32
-// count, u32 pointer to {u32 user index, u32 achievement id} entries}; Condemned's sender is
-// sub_82B5A538, called from sub_82A17278 with a count of 1), and reads the earned state back
-// through XamUserCreateAchievementEnumerator (sub_82A16B68: 50 items, every detail flag, then
-// bit 0x20000 of each item's flags, sub_82A16C48).
+// count, u32 pointer to {u32 user index, u32 achievement id} entries}; Condemned 2's sender is
+// sub_82651860, called with a count of 1 from sub_82433B28, a virtual of the achievement
+// manager), and reads the earned state back through XamUserCreateAchievementEnumerator
+// (wrapper sub_82651AE8, called from sub_82433C70).
 //
 // Unlocks are kept per profile in <save dir>\profile\<title id>\achievements.json (the
 // profile's settings live in the same folder) and each new unlock is queued for the pop-up.
@@ -39,6 +39,7 @@ namespace Achievements
         uint32_t flags = 0;        // XACH flags as stored
         uint32_t image_id = 0;
         std::vector<uint8_t> image_png; // empty if the XDBF has no image for it
+        bool multiplayer = false;       // earned only in online / System Link play (offline: unreachable)
     };
 
     // Parse an XDBF/SPA blob (big-endian) for the given XDBF language (1 = English). Every
@@ -58,6 +59,8 @@ namespace Achievements
     uint64_t UnlockTime(uint16_t id);
     uint32_t EarnedGamerscore();
     uint32_t TotalGamerscore();
+    // Gamerscore of the achievements not marked multiplayer (what offline play can earn).
+    uint32_t OfflineGamerscore();
 
     enum class UnlockResult
     {

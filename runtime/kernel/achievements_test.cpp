@@ -143,8 +143,8 @@ int main()
     CHECK(Achievements::ParseXdbf(xdbf.data(), xdbf.size(), 1, list, error));
     const auto dir = std::filesystem::temp_directory_path() / "condemned2_achievements_test";
     std::filesystem::remove_all(dir);
-    const auto file = dir / "profile" / "534507D2" / "achievements.json";
-    Achievements::LoadFrom(list, file, 0x534507D2);
+    const auto file = dir / "profile" / "534507EF" / "achievements.json";
+    Achievements::LoadFrom(list, file, 0x534507EF);
     CHECK(Achievements::TotalGamerscore() == 60 && Achievements::EarnedGamerscore() == 0);
     CHECK(Achievements::Unlock(33) == Achievements::UnlockResult::Unlocked);
     CHECK(Achievements::Unlock(33) == Achievements::UnlockResult::AlreadyEarned);
@@ -157,7 +157,7 @@ int main()
     CHECK(Achievements::EarnedGamerscore() == 10);
     CHECK(std::filesystem::exists(file));
 
-    Achievements::LoadFrom(list, file, 0x534507D2);
+    Achievements::LoadFrom(list, file, 0x534507EF);
     CHECK(Achievements::UnlockTime(33) == time && Achievements::UnlockTime(27) == 0);
     CHECK(!Achievements::PopUnlocked(popped)); // loading queues nothing
 
@@ -166,8 +166,14 @@ int main()
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out << "{ \"achievements\": [ { \"id\": 27, \"unlocked\": 133500000000000000 }, { \"id\": \"x\" }, { garbage";
     }
-    Achievements::LoadFrom(list, file, 0x534507D2);
+    Achievements::LoadFrom(list, file, 0x534507EF);
     CHECK(Achievements::UnlockTime(27) == 133500000000000000ull && Achievements::UnlockTime(33) == 0);
+
+    // Multiplayer-only achievements leave the offline total.
+    std::vector<Achievements::Info> marked = list;
+    marked[0].multiplayer = true;
+    Achievements::LoadFrom(marked, file, 0x534507EF);
+    CHECK(Achievements::TotalGamerscore() == 60 && Achievements::OfflineGamerscore() == 60u - marked[0].gamerscore);
 
     std::filesystem::remove_all(dir);
     if (g_failures == 0)

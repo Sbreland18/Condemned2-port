@@ -31,6 +31,8 @@
 //   --test-achievement ID@S[,ID@S...]  unlock achievement ID at S seconds after the window
 //                      opens, as the title would (for checking the pop-up and the list; it is
 //                      kept in the profile like any unlock: use with a scratch save folder)
+//   --show-achievements S  open the achievement list S seconds after the window opens (as
+//                      F4 or Back + L3 would; for checking the list in captures)
 //   --config-dir DIR   read and write graphics.ini, bindings.ini and audio.ini in DIR instead of
 //                      next to the executable (scripted test runs keep the player's own files)
 //   --dump-xui-schema NAMES@OUT  write the XUI classes named in NAMES (one per line) and their
@@ -40,6 +42,7 @@
 // Closing the window ends the process with exit code 0.
 
 #include "process_exit.h"
+#include "achievement_list.h"
 #include "achievements.h"
 #include "audio_sink.h"
 #include "command_processor.h"
@@ -147,6 +150,7 @@ int main(int argc, char** argv)
     std::string config_dir; // empty: next to the executable
     std::string texture_dump_dir;
     std::vector<std::pair<uint16_t, double>> test_achievements; // --test-achievement
+    double show_achievements_at = -1.0;                          // --show-achievements
     for (int i = 1; i < argc;)
     {
         int consumed = 0;
@@ -199,6 +203,8 @@ int main(int argc, char** argv)
             mute = true, consumed = 1;
         else if (strcmp(argv[i], "--prebuild-shaders") == 0)
             prebuild_shaders = true, consumed = 1;
+        else if (strcmp(argv[i], "--show-achievements") == 0 && i + 1 < argc)
+            show_achievements_at = strtod(argv[i + 1], nullptr), consumed = 2;
         else if (strcmp(argv[i], "--test-achievement") == 0 && i + 1 < argc)
         {
             for (const char* p = argv[i + 1]; *p != 0;)
@@ -430,6 +436,13 @@ int main(int argc, char** argv)
             Kernel::EndProcess(0); // guest threads are still running; end them with the process
         }
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (show_achievements_at >= 0.0 && elapsed >= show_achievements_at)
+        {
+            LOG_KERNEL(INFO, "--show-achievements: opening the list");
+            if (!Port::AchievementList::IsOpen())
+                Port::AchievementList::RequestToggle();
+            show_achievements_at = -1.0;
+        }
         for (auto it = test_achievements.begin(); it != test_achievements.end();)
             if (elapsed >= it->second)
             {

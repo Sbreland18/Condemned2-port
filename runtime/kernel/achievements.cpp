@@ -309,6 +309,15 @@ namespace Achievements
         return total;
     }
 
+    uint32_t OfflineGamerscore()
+    {
+        std::lock_guard lock(g_mutex);
+        uint32_t total = 0;
+        for (const Info& a : g_list)
+            total += a.multiplayer ? 0 : a.gamerscore;
+        return total;
+    }
+
     UnlockResult Unlock(uint16_t id)
     {
         std::lock_guard lock(g_mutex);

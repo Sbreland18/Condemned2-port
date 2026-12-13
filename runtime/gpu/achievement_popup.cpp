@@ -360,8 +360,12 @@ void AchievementList::Build(uint64_t now_ns)
     for (const Achievements::Info& a : list)
         earned += Achievements::UnlockTime(a.id) != 0 ? 1 : 0;
     char totals[96];
-    snprintf(totals, sizeof(totals), "%zu / %zu EARNED    %u / %u G", earned, list.size(), Achievements::EarnedGamerscore(),
-             Achievements::TotalGamerscore());
+    const uint32_t offline = Achievements::OfflineGamerscore(), total = Achievements::TotalGamerscore();
+    if (offline != total)
+        snprintf(totals, sizeof(totals), "%zu / %zu EARNED    %u / %u G  (%u G OFFLINE)", earned, list.size(),
+                 Achievements::EarnedGamerscore(), total, offline);
+    else
+        snprintf(totals, sizeof(totals), "%zu / %zu EARNED    %u / %u G", earned, list.size(), Achievements::EarnedGamerscore(), total);
     const ImVec2 tt = mono->CalcTextSizeA(16.0f * scale, FLT_MAX, 0, totals);
     dl->AddText(mono, 16.0f * scale, ImVec2(p1.x - m - tt.x, y + ts.y - tt.y), Rgb(kAmber, 1), totals);
     y += ts.y + 18.0f * scale;
@@ -407,6 +411,8 @@ void AchievementList::Build(uint64_t now_ns)
         dl->AddText(display, 22.0f * scale, ImVec2(r1.x - 10 * scale - ss.x, r0.y + 10 * scale), Rgb(got ? kAmber : kAsh, got ? 1 : 0.6f),
                     score);
         char stamp[48] = "LOCKED";
+        if (a.multiplayer)
+            snprintf(stamp, sizeof(stamp), "MULTIPLAYER ONLY");
         if (got)
         {
             const std::time_t t = std::time_t(int64_t(when / 10'000'000ull) - 11'644'473'600ll);

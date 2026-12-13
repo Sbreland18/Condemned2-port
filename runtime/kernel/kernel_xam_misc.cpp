@@ -84,10 +84,12 @@ namespace
 
     // XGI 0xB0008 (XUserWriteAchievements): buffer {u32 count, u32 pointer} (8 bytes), the
     // pointer to `count` entries of {u32 user index, u32 achievement id}. Layout from the
-    // title's sender sub_82A17278: count 1 (li r3,1), the entry at its object +36 (the user
-    // index, the word at 0x8320D928: lis -31967, addi -23256, lwz 13312) and +40 (the id, its
-    // argument r29),
-    // passed to sub_82B5A538, which stores both words at r1+80 and sends 8 bytes (li r7,8).
+    // title's sender sub_82651860(count r3, entries r4, overlapped r5): stores r3 at r1+80 and
+    // r4 at r1+84, then XMsgStartIORequest(251, 0xB0008 [lis r4,11; ori r4,r4,8], r1+80, 8
+    // [li r7,8]). Its one caller, sub_82433B28 (a virtual of the achievement manager), passes
+    // count 1 (li r3,1) and the entry at its object +40: +40 the user index (lwz r11,80(r31)),
+    // +44 the id from sub_8240F7B8 (the game's own key, r27, mapped through the table at
+    // [0x8293526C]).
     uint32_t WriteAchievements(uint32_t buffer, uint32_t length)
     {
         if (buffer == 0 || length < 8)
@@ -436,10 +438,10 @@ PPC_FUNC(__imp__XamSessionRefObjByHandle)
 //                                        u32* buffer_size, u32* handle)
 // Xenia: X_ERROR_INVALID_PARAMETER for count 0, null outputs or user >= 4; otherwise
 // *buffer_size = count * (36 + (flags & 7 ? 464 : 0)) and *handle = an enumerator over the
-// title's achievements (achievements.h). Condemned's caller sub_82A16B68 (through
-// sub_82B5AAA8) asks for 50 with every detail flag (-1), enumerates into a 25000-byte buffer
-// and treats the list as loaded when 50 come back; it then reads each 36-byte item's id (+0)
-// and flags (+32): bit 0x20000 (earned) in sub_82A16C48, 0x8 in sub_82A16D10.
+// title's achievements (achievements.h). Condemned 2's wrapper sub_82651AE8 passes its
+// arguments through unchanged (after sub_82653F60 checks the title id, see
+// XamGetExecutionId); its caller is sub_82433C70. Boot logs: 38 achievements from offset 0,
+// 50 per call, detail flags -1.
 //
 // X_ACHIEVEMENT_DETAILS (36 bytes, big-endian, Xenia xam_user.cc): +0 id, +4 label, +8
 // description, +12 unachieved description (guest pointers to UTF-16BE strings, 0 if not
