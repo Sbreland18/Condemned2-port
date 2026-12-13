@@ -1259,9 +1259,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
                 if (memcmp(&ps_constants[4 * n], lights[l].position, 12) == 0)
                     found += " light " + std::to_string(l) + " in PS c" + std::to_string(n) + ";";
             }
-        LOG_GPU(INFO, "    blend %d (src %d dst %d op %d), depth test %d write %d, write mask %X, PS %016llX;%s", desc.blend ? 1 : 0,
-                int(desc.src), int(desc.dst), int(desc.op), desc.depth_test ? 1 : 0, desc.depth_write ? 1 : 0, desc.write_mask,
-                static_cast<unsigned long long>(m_ps), found.c_str());
+        LOG_GPU(INFO, "    blend %d (src %d dst %d op %d), depth test %d write %d, write mask %X, alpha test %d, PS %016llX;%s",
+                desc.blend ? 1 : 0, int(desc.src), int(desc.dst), int(desc.op), desc.depth_test ? 1 : 0, desc.depth_write ? 1 : 0,
+                desc.write_mask, (spec & 2) != 0 ? 1 : 0, static_cast<unsigned long long>(m_ps), found.c_str());
     }
 }
 

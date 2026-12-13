@@ -37,3 +37,4 @@
 | Carried from Condemned (CLAUDE.md §16): DLSS Frame Generation and Multi Frame Generation, never run there (RTX 3080 Ti) | Phase 4 | closed on the RTX 5090: dlss_4x 88.7 rendered → 354.8 displayed fps, dlss_6x 88.8 → 532.9 in Rock Bottom; paused (displayed = rendered) on the menus | phase4-modernization.md, milestone 6c |
 | AMD Anti-Lag 2 (and Anti-Lag 2 frame types with FSR FG), XeLL without frame generation: need AMD / Intel GPUs | Phase 4 | open (no hardware) | |
 | FSR Ray Regeneration and FSR 4 (RX 9000 only): untested on the RTX 5090 | open: needs AMD hardware | Phase 5 milestone 7 |
+| DXR 1.2 in a heavier scene: SER cost 9% of GPU time in Rock Bottom; micromaps found no alpha-tested geometry there. Measure both in a later level (fences, foliage, more lights) | open | Phase 5 milestone 8 |

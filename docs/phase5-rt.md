@@ -289,3 +289,39 @@ ReSTIR DI is not added: Rock Bottom has 2–3 dynamic lights per frame, too few 
 - RR at Quality is visibly softer than native: brick detail is lost from 480 rows. The edge
   energy of one crop is 16.4 for NRD native, 10.2 for RR DLAA and 5.2 for RR Quality.
 - FSR Ray Regeneration needs an RX 9000 and is untested here (open item).
+
+## Milestone 8: DXR 1.2 (opacity micromaps, SER), measured on the RTX 5090
+
+**What it does.** This milestone reuses the Condemned port's code:
+- `OpacityMicromaps` bakes the alpha-tested geometry's opacity into micromaps;
+- `RtSer` runs ReSTIR's sample pass as a ray-generation shader with Shader Execution
+  Reordering.
+
+Both are off by default, and no preset turns them on.
+
+**The device** (log): "DXR ray tracing tier 1.2 available", shader model 6.9, "Shader Execution
+Reordering yes (reorders)", "Opacity Micromaps yes".
+
+**Measured** (RTX 5090, 1280x720, `walk2.txt`, path tracing plus traced shadows, two runs each,
+`build\p53`; whole-frame GPU time over the level walk, from `--frame-log`):
+
+| Run | GPU ms (run 1, run 2) | fps (run 1, run 2) |
+|---|---|---|
+| Path tracing (baseline) | 3.34, 3.37 | 144.8*, 156.1 |
+| + `RtSer = on` | 3.67, 3.64 | 157.7, 156.7 |
+| + `OpacityMicromaps = on` | 3.44, 3.38 | 159.6, 158.7 |
+
+\* The first baseline run had a slow start (1% low 82 fps); the GPU time is the same as run 2's.
+
+- **SER costs time here.** It added about 0.3 ms, roughly 9% of the frame's GPU time, in both
+  runs.
+  - Rock Bottom's paths are few: 720p, 2–3 lights, mostly one material kind per tile.
+  - Reordering has little divergence to remove, and its overhead remains.
+  - It stays off. Its worth should be measured again in a heavier scene (open item).
+- **OMM has nothing to bake in Rock Bottom.** A traced frame (`build\p53\trace`) has 865 draws
+  and none alpha-tested (`--trace-draws` now logs the alpha-test state).
+  - The alpha list stays empty, so no micromaps are built and the time is unchanged.
+  - Only 3 of the level's 71 pixel shaders discard, and they compare against a constant (a fade),
+    not a texture's alpha.
+- **Limits:** whole-frame GPU time only (no per-pass timer). Later levels with fences or foliage
+  are where micromaps would show (open item).
