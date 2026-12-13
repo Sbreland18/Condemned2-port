@@ -10,10 +10,10 @@ namespace Port
 {
     struct Config
     {
-        // Frame rate (patches/frame_rate.cpp). unlock_fps: the title presents every frame as
-        // soon as it is drawn (presentation interval 0) and its own 45 fps cap (MaxFPS in
-        // autoexec.cfg) is replaced by fps_limit. fps_limit: 0 = no cap.
-        bool unlock_fps = false; // graphics.ini default; Condemned 2's limiter hook is Phase 4
+        // Frame rate (patches/frame_rate.cpp). unlock_fps: the title flips every frame as soon
+        // as it is drawn (presentation interval 0 instead of 1, the 60 Hz vblank); fps_limit
+        // paces the flips on the host clock (0 = no cap).
+        bool unlock_fps = false; // off until combo / antenna timing is checked by hand uncapped
         float fps_limit = 0.0f;
         // Host swap chain: wait for the display's vertical blank. Off presents immediately
         // (with tearing where the display allows it, e.g. VRR / G-Sync / FreeSync).

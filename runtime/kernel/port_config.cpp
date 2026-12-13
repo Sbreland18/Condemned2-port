@@ -34,9 +34,9 @@ namespace Port
         constexpr char kDefaultFile[] = R"(# Condemned 2 PC port graphics and frame-rate options. Edit and restart the game, or change them
 # in the game: Options > PC Settings (saved here).
 
-# on: the game presents each frame as soon as it is drawn, instead of the Xbox 360's 30 fps
-# (two vertical blanks per frame) and its frame cap. off: the original pacing. Off by default
-# until Condemned 2's frame limiter is re-derived and its timing measured uncapped (Phase 4).
+# on: the game presents each frame as soon as it is drawn, instead of at the display's 60 Hz
+# vertical blank (the Xbox 360's pacing). The game's clock follows real time either way. Off by
+# default until combo timing and the TV-antenna prompts are checked by hand uncapped.
 UnlockFrameRate = off
 
 # Frame-rate cap with UnlockFrameRate = on (0 = none).
