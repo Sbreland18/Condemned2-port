@@ -269,6 +269,12 @@ private:
         // Depth resolves: the depth as R32_FLOAT (0-1), for titles that sample the copy as
         // k_24_8 (format 22) rather than rebuilding it from an 8_8_8_8 view (Condemned 2).
         std::unique_ptr<Rhi::Texture> depth;
+        // A texture fetch narrower (or shorter) than the resolve's pitch, e.g. a 424-texel-wide
+        // fetch of a 448-pitch resolve (widescreen quarter-size targets): sampling `texture`
+        // would spread the fetch's 0-1 over the padding too. `fetch` holds the fetch's own
+        // rect, copied again whenever a resolve wrote `texture` since (`resolves`).
+        std::unique_ptr<Rhi::Texture> fetch;
+        uint64_t resolves = 0, fetch_resolves = ~0ull;
     };
 
     struct FrameStats
@@ -326,6 +332,10 @@ private:
     // logical target's pixels, by surface row width in samples (pitch x horizontal samples),
     // taken from the last depth-tested triangle draw of that width.
     std::map<uint32_t, uint32_t> m_logical_msaa_by_row;
+    // Predicated tiling: the logical x of each tile (minus its window offset), this frame's
+    // and the last frame's, for clears drawn between tiles in eDRAM coordinates (TileClearShifts).
+    std::vector<int32_t> m_tile_x, m_tile_x_last;
+    std::vector<int32_t> TileClearShifts(uint32_t prim, const Rhi::PipelineDesc& desc, uint32_t window_br);
     bool SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& desc, float& kx, float& ky);
     // Hash of a tuple of 32-bit keys (the guest caches are looked up for every draw).
     struct KeyHash

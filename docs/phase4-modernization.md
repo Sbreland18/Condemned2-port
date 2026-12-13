@@ -55,3 +55,64 @@ use scratch config and save folders under `build\` and are muted (§12.4).
 - The engine timer counts whole milliseconds. Above about 500 fps a frame's time becomes 1–2 ms steps
   (0 ms past 1000 fps), so a cap such as 240 is advised. In the level the game draws about 95–115 fps anyway.
 - No physics substep count was measured: physics runs at its fixed database rate, not per frame.
+
+## Milestone 2: widescreen (Hor+ above 16:9, Vert+ at 16:10)
+
+**What it does.** `graphics.ini AspectRatio` (auto, 16:9, 16:10, 21:9, 32:9 or W:H; default 16:9)
+sets the game's back buffer: 720 lines and wider above 16:9 (21:9 = 1696x720), 1280x800 at 16:10.
+The 3D scene fills the whole picture. Above 16:9 the view widens to the sides (Hor+); at 16:10 it
+keeps the 16:9 width of view and shows more above and below (Vert+). Menus (Scaleform) stay in the
+centred 16:9 stage, pillarboxed.
+
+**How** (`patches/widescreen.cpp`; every address read from Condemned 2's own code):
+- Display mode: `sub_8212A258` (device start-up: `li r9,1280 / li r8,720 / stw r9,132(r30) /
+  stw r8,136(r30)` then `bl 0x8212a180`), `sub_8212A180` (present parameters at device+316:
+  `stw r29,316(r31) / stw r28,320(r31)`) and the mode records filled by `sub_82122D00` /
+  `sub_82129998` take the configured size.
+- Scene target: `sub_8212FAB8(width r4, height r5, flags r6, out r7)` is the one path to the
+  render-target creator `sub_8212E4A0`; its only 1280x720 request (flags 0xFC8, from
+  `sub_82123778` at 821237A8) takes the back buffer's size.
+- 3D viewport: `sub_8241E6C8(rect*)` reads the screen size (`sub_82421280` / `sub_824212C0`) and,
+  with the game's `UseWideScreen` setting (string 0x82028D14), boxes the rect to 16:9 and centres
+  it (pillarbox at 21:9, letterbox 0,40–1280,760 at 16:10). After it returns, a centred rect is
+  widened to the whole screen.
+- Field of view: `sub_8233D480(out, camera, f1 fovY, f2 scale)` derives fovX =
+  2·atan(tan(fovY/2)·aspect)·scale from the camera rect, so Hor+ above 16:9 needs nothing more.
+  Below 16:9 the hook raises fovY for the screen camera so that fovX equals the 16:9 one:
+  tan(fovY'/2) = tan(fovY/2)·(16/9)/aspect (capped at the engine's 3.10669, 0x8201AC14).
+- GPU (`runtime/gpu/command_processor_draw.cpp`):
+  - The 21:9 post chain resolves quarter-size targets with a padded pitch (424 wide in a 448
+    pitch) and fetches 424 texels. The host now samples such a fetch through a copy of the fetched
+    rectangle (refreshed when the target is resolved again), which removed a smear at the right edge.
+  - At 1696 wide the predicated tiles are 608 wide at x 0 / 544 / 1088. The engine clears each
+    tile's eDRAM with window offset 0, which reached only logical x 0–608 and left stale HUD depth
+    at x 1088–1119 (a 32-pixel strip). Such tile clears (prim 8, no blend, depth Always or off,
+    window offset 0, window scissor ≥ 0x2000, a surface of the logical frame) are drawn again at
+    every tile's logical x.
+- Removed the Condemned-1 constant fixes for its XUI text (VS 2590AC1DDF317525) and bloom shaders
+  (5260FB3AEDA898C7 / 098CE098D0C98C0A): none of these hashes occurs in Condemned 2.
+
+**Verified** (RTX 5090, D3D12; the scripted path into Rock Bottom; scratch folders `build\p22` 16:9,
+`build\p21` 21:9, `build\p23` 16:10; captures at 60, 196 and 212 s):
+- 21:9: "Widescreen: back buffer 1696 x 720 (sub_8212A180)", "Widescreen: 3D viewport
+  208,0-1488,720 widened to 0,0-1696,720 (sub_8241E6C8)". The level fills 1696x720 and shows more
+  on both sides than 16:9 with the same height; no smear at the right edge, no strip at x 1088–1119
+  (pixels on row 600 from x 1070 to 1130 match the scene around them). The intro screens and the
+  tutorial pop-up are centred in the 16:9 area.
+- 16:10: "Widescreen: back buffer 1280 x 800", "3D viewport 0,40-1280,760 widened to
+  0,0-1280,800", "Widescreen: Vert+ at 1.6000 (camera 1280 x 800): vertical FOV 1.2217 -> 1.3224 rad
+  (sub_8233D480)". The level fills 1280x800 with the same left and right edges as 16:9 and more
+  above and below.
+- 16:9: unchanged picture; the only new log lines are the tile-clear and resolve-copy notes (the
+  16:9 post chain also fetches 80 of a 96 pitch, now sampled correctly).
+- Builds: 0 warnings on main and host; ctest passes on both.
+
+**Limits:**
+- **Off-stage HUD items at 21:9.** The Scaleform HUD movie's viewport is the whole 1696x720 back
+  buffer with the 1280x720 stage centred, so two small "00" counters the HUD keeps just right of
+  its stage show at x ≈ 1500–1590 (y ≈ 200–330) in Rock Bottom. The movie viewport record carries a
+  scissor (GFx flag 4), but the code that fills it was not found in this milestone; clipping the
+  HUD movie to its stage is left in `docs/open-items.md`.
+- The default stays `AspectRatio = 16:9`; `auto` takes the desktop display's ratio.
+- Only Rock Bottom's opening, the intros and the front end were checked at 21:9 and 16:10; 32:9 was
+  not run.

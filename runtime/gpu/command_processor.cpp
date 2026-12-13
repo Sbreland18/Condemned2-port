@@ -530,6 +530,9 @@ void CommandProcessor::EndFrame(uint64_t swap_index)
         m_scaled_surface = 0;
         m_last_swap = swap_index;
         m_frame_started = false;
+        if (!m_tile_x.empty())
+            m_tile_x_last.swap(m_tile_x);
+        m_tile_x.clear();
     }
     // Material overrides switched on or off (graphics.ini MaterialOverrides): every texture is
     // uploaded again, with or without its replacement.

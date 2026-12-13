@@ -51,8 +51,8 @@ Backend = d3d12
 
 # Picture aspect ratio: auto (the desktop display's), 16:9, 16:10, 21:9, 32:9 or W:H. Wider than
 # 16:9 shows more to the sides (Hor+); 16:10 (Steam Deck) shows more above and below with the
-# same width of view (1280x800); narrower than 16:10 is kept at 16:10. 16:9 by default until
-# Condemned 2's field-of-view and HUD hooks are re-derived (Phase 4).
+# same width of view (1280x800); narrower than 16:10 is kept at 16:10. Menus and the HUD stay
+# in the centred 16:9 area. Applied at the next start.
 AspectRatio = 16:9
 
 # HDR10 output when Windows HDR is on for the game's display (off: always SDR). The game's

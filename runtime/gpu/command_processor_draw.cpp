@@ -1085,49 +1085,6 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     uint32_t vs_constants[1024], ps_constants[1024];
     Video::ReadRegisters(ALU_CONSTANTS_VS, 1024, vs_constants);
     Video::ReadRegisters(ALU_CONSTANTS_PS, 1024, ps_constants);
-    // XUI text (Hor+ widescreen, patches/widescreen.cpp and patches/xui_center.cpp). The text
-    // vertex shader 2590AC1DDF317525 is the only one that projects with c0 itself
-    // (shaderdump: oPos.x = (dot(pos, c3) + c3.w) * c0.x - c255.z), and the title sets
-    // c0 = (1/640, 1/368), a fixed 1280 x 736 space, whatever the device width (seen in
-    // --trace-draws on the 1728-wide front end). Every other XUI element is drawn in back-buffer
-    // pixels, so at a wider render width the text alone was stretched by width / 1280 and drifted
-    // off its boxes. c0.x becomes 2 / width so the text is in pixels like the rest; at 1280 the
-    // value is the title's own. c0.y is left alone: the height is the console's.
-    constexpr uint64_t kXuiTextVs = 0x2590AC1DDF317525ull;
-    constexpr uint32_t kOneOver640 = 0x3ACCCCCDu;
-    if (m_vs == kXuiTextVs && RenderWidth() != 1280 && vs_constants[0] == kOneOver640)
-    {
-        const float x = 2.0f / float(RenderWidth());
-        memcpy(&vs_constants[0], &x, 4);
-    }
-    // Bloom (Hor+): the last full-screen pass of the frame, in gameplay and in the in-engine
-    // title sequence ("Sega of America ... present"). Two passes address the whole scene in
-    // texels with c255.xy (shaderdump):
-    //   5260FB3AEDA898C7 downsample: texcoord = (pos * c255.zw + c255.z) * c255.xy, reading the
-    //                    scene (guest size = back buffer) into the 320x180 bloom target;
-    //   098CE098D0C98C0A composite:  texcoord0 = uv * c255.xy (scene), texcoord1 = uv * c255.zw
-    //                    (bloom target).
-    // The title sets c255.xy = (1280, 720) whatever the back-buffer width (--trace-draws in the
-    // title sequence and in level 1: (1280 720 0.5 -0.5) and (1280 720 320 180) while the scene
-    // texture is 1728x720), so at 1728 the composite showed the left 1280 columns stretched by
-    // 1.35: the cards sat right of centre and ran off the right edge, and gameplay lost the
-    // extra Hor+ width to a stretch. Where the 1280 comes from
-    // in the title is not found yet (vScene_ScreenRes, 0x831AA938, is set from a render target's
-    // own size and is not it). Only exactly (1280, 720) is replaced, by the back-buffer width,
-    // so a pass that already gets the real width, and 16:9, are unchanged; the 320x180 bloom
-    // target then holds the whole scene, slightly squeezed, which a blur does not show.
-    constexpr uint64_t kBloomDownsampleVs = 0x5260FB3AEDA898C7ull, kBloomCompositeVs = 0x098CE098D0C98C0Aull;
-    constexpr uint32_t kFloat1280 = 0x44A00000u, kFloat720 = 0x44340000u;
-    // The same holds for the height at 16:10 (1280x800): (1280, 720) becomes the back buffer's
-    // size in both.
-    if ((m_vs == kBloomDownsampleVs || m_vs == kBloomCompositeVs) && (RenderWidth() != 1280 || RenderHeight() != 720) &&
-        vs_constants[255 * 4] == kFloat1280 && vs_constants[255 * 4 + 1] == kFloat720)
-    {
-        const float w = float(RenderWidth()), h = float(RenderHeight());
-        memcpy(&vs_constants[255 * 4], &w, 4);
-        memcpy(&vs_constants[255 * 4 + 1], &h, 4);
-    }
-
     // Per-object motion: this scene draw's previous-frame constants, or its own when it has
     // none (and then the flag says to use the camera's motion).
     const uint32_t* previous_constants = motion ? NoteObjectDraw(g, vs_constants) : nullptr;
@@ -1145,6 +1102,13 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
             LOG_GPU(INFO, "  draw %u not rendered (line %d)", m_draw_in_frame, __LINE__);
         return; // VERIFIED_NOOP: an empty scissor rectangle draws nothing.
     }
+
+    // Predicated tiling (file comment): the tiles' logical x positions, and the clears that the
+    // title draws between tiles in eDRAM coordinates, at every one of them (TileClearShifts).
+    const int32_t window_x = Signed15(R(PA_SC_WINDOW_OFFSET));
+    if (window_x < 0 && std::find(m_tile_x.begin(), m_tile_x.end(), -window_x) == m_tile_x.end())
+        m_tile_x.push_back(-window_x);
+    const std::vector<int32_t> tile_shifts = TileClearShifts(prim, desc, br);
 
     char name[96];
     snprintf(name, sizeof(name), "Draw %u: prim %u, %u vertices, VS %04llX PS %04llX", m_draw_in_frame, prim, g.count,
@@ -1206,6 +1170,25 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         m_device->DrawIndexed(g.count, int32_t(g.base_vertex));
     else
         m_device->Draw(g.count, g.base_vertex);
+    for (const int32_t dx : tile_shifts)
+    {
+        float shifted[4];
+        memcpy(shifted, ndc_offset, sizeof(shifted));
+        shifted[0] += 2.0f * float(dx) / W;
+        memcpy(&shared[76], shifted, 16); // c19
+        m_device->SetConstants(Rhi::ConstantBlock::Shared, shared, sizeof(shared));
+        m_device->SetScissor(std::min(scissor.left + dx, int32_t(W)), scissor.top, std::min(scissor.right + dx, int32_t(W)),
+                             scissor.bottom);
+        if (g.indexed)
+            m_device->DrawIndexed(g.count, int32_t(g.base_vertex));
+        else
+            m_device->Draw(g.count, g.base_vertex);
+    }
+    if (!tile_shifts.empty())
+    {
+        memcpy(&shared[76], ndc_offset, 16);
+        m_device->SetScissor(scissor.left, scissor.top, scissor.right, scissor.bottom);
+    }
     m_frame.rendered++;
     // Ray tracing: opaque scene geometry (scene_capture.h).
     if (m_observer != nullptr && g.gpu && (prim == 0x04 || prim == 0x06) && desc.depth_write && !desc.blend &&
@@ -1342,7 +1325,33 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
         swizzle.c[i] = s < 4 ? components[s] : s == 5 ? 5 : 4;
     }
     if (resolved != m_resolved.end() && format == 6 && kind == 0)
-        return m_device->TextureIndex(*resolved->second.texture, swizzle);
+    {
+        ResolvedTexture& rt = resolved->second;
+        if (width >= rt.texture->Width() && height >= rt.texture->Height())
+            return m_device->TextureIndex(*rt.texture, swizzle);
+        const uint32_t w = std::min(width, rt.texture->Width()), h = std::min(height, rt.texture->Height());
+        if (rt.fetch == nullptr || rt.fetch->Width() != w || rt.fetch->Height() != h)
+        {
+            Rhi::TextureDesc td;
+            td.width = w;
+            td.height = h;
+            td.format = Rhi::Format::R8G8B8A8_UNORM;
+            td.render_target = true;
+            td.name = "resolved texture (fetch size)";
+            rt.fetch = m_device->CreateTexture(td);
+            rt.fetch_resolves = ~0ull;
+            if (rt.fetch == nullptr)
+                return m_device->TextureIndex(*rt.texture, swizzle);
+            LogOnce("Resolved texture 0x%08X (%ux%u) fetched as %ux%u: sampled through a copy of that rect", base,
+                    rt.texture->Width(), rt.texture->Height(), w, h);
+        }
+        if (rt.fetch_resolves != rt.resolves)
+        {
+            m_device->CopyTexture(*rt.fetch, 0, 0, *rt.texture, 0, 0, w, h);
+            rt.fetch_resolves = rt.resolves;
+        }
+        return m_device->TextureIndex(*rt.fetch, swizzle);
+    }
     if (volume && tiled)
     {
         LogOnce("Tiled 3D textures are not supported yet (fetch constant %08X %08X)", d[0], d[1]);
@@ -1606,6 +1615,7 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     // The title samples its depth copies as 8_8_8_8 and rebuilds depth from alpha, blue and green
     // (high to low byte, e.g. PS 5709F0B62A87117C), so the packed word is not red/blue swapped.
     rt.swap_rb = !depth && ((dest_info >> 24) & 1) != 0;
+    rt.resolves++;
     if (Tracing())
         LOG_GPU(INFO, "  resolve (%d,%d)-(%d,%d) to 0x%08X %ux%u, copy %08X, vertices (%.1f,%.1f)-(%.1f,%.1f) logical %d", lx0, ly0, lx1, ly1, base,
                 pitch, height, copy_control, x0, y0, x1, y1, int(logical_vertices));
@@ -2025,6 +2035,38 @@ bool CommandProcessor::SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& 
     LogOnce("Clear through surface %08X (pitch %u, MSAA mode %u) mapped into the logical target of MSAA mode %u: x %.2f, y %.2f",
             surface, pitch, msaa, logical, kx, ky);
     return true;
+}
+
+// Clears between predicated tiles. After resolving a tile the title clears the eDRAM for the
+// next one with window offset 0 and the window scissor wide open (PA_SC_WINDOW_SCISSOR_BR
+// 0x2000,0x2000): rectangles in eDRAM coordinates, e.g. draws 1015-1016 of a 21:9 level frame
+// (rect lists on surfaces 0E010370 and 070201B8, colour mask 0xFFFF, z func ALWAYS) between
+// tile 2 (window offset -544) and tile 3 (-1088). The host's logical target ignores the window
+// offset (file comment), so drawn once such a clear covered only the first tile's logical pixels:
+// every later tile kept the depth of what was last drawn there, and at 21:9 the 32 columns
+// 1088-1119 (tile 3's HUD pass writes them after tile 2's resolve cleared them) rejected all of
+// tile 2's scene, a strip of stale HUD at the seam. The eDRAM is the same memory for every tile
+// and each tile is resolved before the next is drawn, so the clear is drawn again at each tile's
+// logical x (this frame's tiles, or the last frame's before they are seen).
+// Returns the extra x shifts (none for any other draw).
+std::vector<int32_t> CommandProcessor::TileClearShifts(uint32_t prim, const Rhi::PipelineDesc& desc, uint32_t window_br)
+{
+    std::vector<int32_t> shifts;
+    if (prim != 0x08 || desc.blend || (desc.depth_test && desc.depth_func != Rhi::CompareFunc::Always))
+        return shifts;
+    if (R(Reg::PA_SC_WINDOW_OFFSET) != 0 || (window_br & 0x3FFF) < 0x2000)
+        return shifts;
+    const uint32_t surface = R(Reg::RB_SURFACE_INFO);
+    const uint32_t pitch = surface & 0x3FFF, msaa = std::min((surface >> 16) & 3, 2u);
+    if (m_logical_msaa_by_row.count(pitch * (msaa == 2 ? 2u : 1u)) == 0)
+        return shifts; // not the tiled scene surface (or a view of it)
+    for (const std::vector<int32_t>* tiles : {&m_tile_x, &m_tile_x_last})
+        for (const int32_t x : *tiles)
+            if (std::find(shifts.begin(), shifts.end(), x) == shifts.end())
+                shifts.push_back(x);
+    if (!shifts.empty())
+        LogOnce("Tile clears (window offset 0, eDRAM coordinates) are drawn at every tile's logical x as well");
+    return shifts;
 }
 
 bool CommandProcessor::ScaledDraw()
