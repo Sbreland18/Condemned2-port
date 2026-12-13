@@ -89,6 +89,13 @@ centred 16:9 stage, pillarboxed.
     at x 1088–1119 (a 32-pixel strip). Such tile clears (prim 8, no blend, depth Always or off,
     window offset 0, window scissor ≥ 0x2000, a surface of the logical frame) are drawn again at
     every tile's logical x.
+- Menus and HUD: `sub_822355C0(movie, const viewport*)` is the Scaleform movie's SetViewport
+  (`addi r3,r31,48 / li r5,52 / ... / bl 0x8255d270`: copies the 52-byte record buffer w/h,
+  left, top, w, h, scissor left/top/w/h, scale, aspect, flags into movie+48; the constructor
+  `sub_82238198` sets w = h = 1 and scale 1.0). The game passes the whole back buffer and the
+  1280x720 stage is shown centred, so above 16:9 the HUD's off-stage items (two "00" counters
+  right of the stage in Rock Bottom) showed at the sides. A full-buffer viewport gets the centred
+  16:9 stage as its scissor (flag 4).
 - Removed the Condemned-1 constant fixes for its XUI text (VS 2590AC1DDF317525) and bloom shaders
   (5260FB3AEDA898C7 / 098CE098D0C98C0A): none of these hashes occurs in Condemned 2.
 
@@ -103,18 +110,18 @@ centred 16:9 stage, pillarboxed.
   0,0-1280,800", "Widescreen: Vert+ at 1.6000 (camera 1280 x 800): vertical FOV 1.2217 -> 1.3224 rad
   (sub_8233D480)". The level fills 1280x800 with the same left and right edges as 16:9 and more
   above and below.
+- 21:9 menus and HUD: "Widescreen: Scaleform movie 418A8154 clipped to its stage 208,0 1280 x 720
+  (sub_822355C0)"; the "00" counters are gone; the legal screen, Video Options, main menu and level
+  select (125�150 s) and the tutorial pop-up are drawn as before, centred.
 - 16:9: unchanged picture; the only new log lines are the tile-clear and resolve-copy notes (the
   16:9 post chain also fetches 80 of a 96 pitch, now sampled correctly).
 - Builds: 0 warnings on main and host; ctest passes on both.
 
 **Limits:**
-- **Off-stage HUD items at 21:9.** The Scaleform HUD movie's viewport is the whole 1696x720 back
-  buffer with the 1280x720 stage centred, so two small "00" counters the HUD keeps just right of
-  its stage show at x ≈ 1500–1590 (y ≈ 200–330) in Rock Bottom. The movie viewport record carries a
-  scissor (GFx flag 4), but the code that fills it was not found in this milestone; clipping the
-  HUD movie to its stage is left in `docs/open-items.md`.
 - **Default `AspectRatio = auto`, the owner's decision** ("Match my monitor (auto)"): the desktop display's
   ratio. A `graphics.ini` written before keeps the value it holds. The render ctests pin `AspectRatio = 16:9`
   in their scratch config folders so their thresholds hold.
+- The menus and HUD are clipped to the centred 16:9 stage above 16:9: a full-screen Scaleform
+  overlay (if the game has one, e.g. a damage tint) would cover only that area.
 - Only Rock Bottom's opening, the intros and the front end were checked at 21:9 and 16:10; 32:9 was
   not run.

@@ -173,3 +173,33 @@ PPC_FUNC(sub_8233D480)
     }
     __imp__sub_8233D480(ctx, base);
 }
+
+// sub_822355C0(movie r3, const viewport* r4): the Scaleform movie's SetViewport. It copies the
+// 52-byte viewport record into the movie (buffer w/h, left, top, w, h, scissor left/top/w/h,
+// scale, aspect ratio, flags; the constructor sub_82238198 zeroes it, w = h = 1, scale = 1.0):
+//   addi r3,r31,48 / li r5,52 / ... / bl 0x8255d270          memcpy(movie + 48, r4, 52)
+// The game passes the whole back buffer; the movie's 1280x720 stage is shown centred
+// ("showAll"), so above 16:9 a HUD item the game parks just off its stage shows at the sides.
+// The scissor is narrowed to the centred 16:9 stage area (flag 4 = use the scissor).
+extern "C" void __imp__sub_822355C0(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_822355C0)
+{
+    const auto& config = Port::Config::Get();
+    const uint32_t vp = ctx.r4.u32;
+    const uint32_t width = config.render_width, height = config.render_height;
+    if (Wide() && vp != 0 && width * 9 > height * 16 && PPC_LOAD_U32(vp + 0) == width && PPC_LOAD_U32(vp + 4) == height &&
+        PPC_LOAD_U32(vp + 8) == 0 && PPC_LOAD_U32(vp + 12) == 0 && PPC_LOAD_U32(vp + 16) == width && PPC_LOAD_U32(vp + 20) == height)
+    {
+        const uint32_t stage_w = (height * 16 + 8) / 9, stage_x = (width - stage_w) / 2;
+        PPC_STORE_U32(vp + 24, stage_x);
+        PPC_STORE_U32(vp + 28, 0);
+        PPC_STORE_U32(vp + 32, stage_w);
+        PPC_STORE_U32(vp + 36, height);
+        PPC_STORE_U32(vp + 48, PPC_LOAD_U32(vp + 48) | 4);
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true))
+            LOG_PATCH(INFO, "Widescreen: Scaleform movie %08X clipped to its stage %u,0 %u x %u (sub_822355C0)", ctx.r3.u32, stage_x,
+                      stage_w, height);
+    }
+    __imp__sub_822355C0(ctx, base);
+}
