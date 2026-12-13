@@ -3196,6 +3196,26 @@ void CommandProcessor::RtAoDraw(bool base_pass, bool blended, const Rhi::Rect& s
     if (!m_ao_pending || !blended || m_scene_resolved)
         return;
     m_ao_pending = false;
+    // Once per tile rectangle a frame. Condemned 2 goes back to opaque draws after a tile's
+    // lights (a second round of objects with their own lights, after both tiles; a small view
+    // before them): each return started another pass, which multiplied the whole tile by the
+    // occlusion again and added the indirect light again (6 passes a frame in Rock Bottom).
+    if (const uint64_t frame = m_last_swap + 1; m_ao_done_frame != frame)
+    {
+        m_ao_done_frame = frame;
+        m_ao_done.clear();
+    }
+    // Skipped when at least half of it has had its pass (the second round's full-width
+    // scissor covers both tiles; a small view's rectangle covers little of a tile).
+    const Rhi::Rect& a = m_ao_rect;
+    const int64_t area = int64_t(std::max(a.right - a.left, 0)) * std::max(a.bottom - a.top, 0);
+    int64_t done = 0;
+    for (const Rhi::Rect& r : m_ao_done)
+        done += int64_t(std::max(std::min(a.right, r.right) - std::max(a.left, r.left), 0)) *
+                std::max(std::min(a.bottom, r.bottom) - std::max(a.top, r.top), 0);
+    if (area == 0 || 2 * done >= area)
+        return;
+    m_ao_done.push_back(a);
     if (m_ao_apply_failed || m_rt == nullptr)
         return;
     if (m_ao_apply == nullptr)

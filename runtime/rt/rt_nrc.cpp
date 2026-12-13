@@ -108,6 +108,8 @@ void main(uint3 id : SV_DispatchThreadID)
     const int2 p = int2((float2(id.xy) + jitter) * float2(k.frameDimensions) / float2(k.trainingDimensions));
     if (any(p < int2(g_Rect.xy)) || any(p >= int2(g_Rect.zw)))
         return;
+    if (all(p >= g_NrcSkip.xy) && all(p < g_NrcSkip.zw))
+        return; // an earlier tile of this frame trained this point (its records are counted once)
     NrcContext context = NrcCreateContext(k, NrcMakeBuffers(), id.xy);
     NrcPathState path = NrcCreatePathState(k, Random(rng));
     float3 throughput = 1.0, radiance = 0.0;

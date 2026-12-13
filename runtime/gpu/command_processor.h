@@ -548,6 +548,8 @@ private:
     Rhi::RasterRayBindings m_reflection_bindings;
     bool m_ao_pending = false; // base-pass draws since the last occlusion pass
     Rhi::Rect m_ao_rect;
+    uint64_t m_ao_done_frame = 0;      // the frame m_ao_done is for
+    std::vector<Rhi::Rect> m_ao_done;  // tile rectangles already given their occlusion this frame
     std::unique_ptr<Rhi::Pipeline> m_ao_apply;
     bool m_ao_apply_failed = false;
     bool m_rt_shadows = false;

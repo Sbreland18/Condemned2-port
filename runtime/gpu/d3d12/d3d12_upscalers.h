@@ -103,8 +103,11 @@ namespace Rhi::D3D12
         // Closes an open frame on queue first (its commands submitted, the GPU idle).
         virtual bool Configure(const RadianceCacheSettings& settings, ID3D12CommandQueue* queue) = 0;
         virtual void TrainingSize(uint32_t& width, uint32_t& height) const = 0;
-        // Closes the last frame on queue (EndFrame), then begins this one in list.
+        // Begins this frame in list (a frame still open is closed on queue first).
         virtual bool BeginFrame(ID3D12GraphicsCommandList4* list, ID3D12CommandQueue* queue, float max_radiance) = 0;
+        // Closes the open frame, if any, on queue: called once the command list holding the
+        // frame's NRC work has been submitted (the SDK's rule for EndFrame).
+        virtual void EndFrame(ID3D12CommandQueue* queue) = 0;
         virtual void Constants(void* out) const = 0;
         // RadianceCache::ShaderBuffer's order; null before Configure. generation: changes when
         // Configure makes new buffers.

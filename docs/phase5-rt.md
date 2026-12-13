@@ -325,3 +325,57 @@ Reordering yes (reorders)", "Opacity Micromaps yes".
     not a texture's alpha.
 - **Limits:** whole-frame GPU time only (no per-pass timer). Later levels with fences or foliage
   are where micromaps would show (open item).
+
+## Milestone 9: Neural rendering (NRC, LinAlg, NTC)
+
+### Neural Radiance Cache (`RtNrc`)
+
+**What it does:** with path tracing on, each pixel's first bounce asks NVIDIA's Neural Radiance
+Cache for the light beyond the hit. A few training paths per tile teach the cache every frame.
+
+**The bug: 1 fps.** With `RtNrc = on`, Rock Bottom ran at 1 fps. The log showed "D3D12: no present
+slot after 1 s", and under `--gpu-validation` the device was removed as hung after about 170 s.
+
+**How it was found** (bisects in `build\p54`, each a 185 s level walk):
+
+| Cut | fps |
+|---|---|
+| None (`RtNrc = on`) | 1 |
+| Return before the SDK's BeginFrame | 159.1 |
+| BeginFrame and path clears, then no training and no NRC sample shader | 157.1 |
+| Everything but the sample shader's NRC query variant (the plain one runs) | 155.6 |
+
+- The NRC SDK calls took 0.00–0.05 ms of CPU each (timed), so the GPU queue was the stall.
+- The last line pins it on the queries the sample pass writes.
+
+**The cause:** the frame queried the same pixels many times.
+- The cache's query buffer holds one record per pixel per frame. The SDK counts queries with an
+  atomic and does not bound the index (`Nrc.hlsli`, `NrcIncrementCounter`).
+- Condemned 2 draws each frame as two overlapping tiles (0–672 and 608–1280).
+- It also goes back to opaque draws after a tile's lights, a second round of objects. Each return
+  started another AO / GI / path-tracing pass: about 3 a tile, 6 a frame (`--trace-draws`, `build\p53\trace`).
+- The query count passed the buffer's size every frame.
+
+**The fix:**
+- `RtAoDraw` (`command_processor_draw.cpp`) runs the ray-traced passes once per tile rectangle per
+  frame. A rectangle at least half covered by one already done this frame is skipped.
+  - This also stops AO and GI being applied up to 3 times over the same pixels without NRC.
+  - With `RtAo` alone the picture changed little (mean luminance 24.9 → 25.1), and GPU time
+    fell from 3.26 to 1.45 ms.
+- The tiles' overlap is queried and trained once (`g_NrcSkip`, `rt_scene.cpp` / `rt_nrc.cpp`).
+- The SDK's frame is closed right after the frame's command list is submitted, as `NrcD3d12.h`
+  asks, instead of at the next BeginFrame (`RadianceCacheBackend::EndFrame`).
+- After the SDK records into our command list, the cached graphics pipeline is forgotten as well
+  as the root state (`ForgetListState`).
+
+**Verified** (RTX 5090, 1280x720, `walk2.txt`):
+- Path tracing with `RtNrc = on` (`build\p54\nrc6`): 160.4 fps, 1% low 122.6, GPU 2.24 ms, no
+  "no present slot" line, "Neural Radiance Cache: frame N queried and trained" every 600 frames.
+- Path tracing without NRC: 159.4 fps, GPU 2.61 ms (`build\p51\pt2`).
+- The picture matches path tracing without the cache at t = 185 s: mean luminance 25.2 against
+  25.5.
+- With traced shadows added (`build\p54\nrc5`): 154.0 fps, GPU 3.00 ms.
+
+**Limits:**
+- NVIDIA only (CUDA in the SDK).
+- The cache adds little in Rock Bottom: its light is mostly baked and direct.

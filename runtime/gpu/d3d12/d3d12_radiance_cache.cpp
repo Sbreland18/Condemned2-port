@@ -162,6 +162,14 @@ namespace Rhi::D3D12
                 return m_frame_open;
             }
 
+            void EndFrame(ID3D12CommandQueue* queue) override
+            {
+                if (!m_frame_open)
+                    return;
+                m_context->EndFrame(queue);
+                m_frame_open = false;
+            }
+
             void Constants(void* out) const override
             {
                 NrcConstants c{};

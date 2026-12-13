@@ -440,6 +440,11 @@ void main(uint3 id : SV_DispatchThreadID)
     NrcPathState nrc_path = NrcCreatePathState(nrc_k, 0.0);
     nrc.constants.enableTerminationHeuristic = 0; // the query is always at the sample's hit
     float nrc_distance = 0.0;
+    // One query a pixel a frame: the cache's query buffer holds one frame's pixels, and tiles
+    // overlap (Condemned 2: 0-672 and 608-1280). A pixel an earlier tile queried keeps that
+    // tile's path (indexed by the pixel). Queried again, the frame's query count passed the
+    // buffer's pixels (the SDK does not bound it) and the GPU took about a second a frame.
+    const bool nrc_here = !(all(p >= g_NrcSkip.xy) && all(p < g_NrcSkip.zw));
 #endif
     float open = 1.0;
     float3 texture = -1.0; // none
@@ -532,7 +537,8 @@ void main(uint3 id : SV_DispatchThreadID)
                         float3 throughput = BrdfCos(s_material, n, view, dir) / max(DirectionPdf(s_material, n, view, dir), 1e-6) /
                                             max(colour, 0.02);
                         float3 radiance = 0.0;
-                        NrcUpdateOnHit(nrc, nrc_path, NrcSurface(nrc_k, origin + dir * hit_t, hn, -dir, albedo), hit_t, 1, throughput, radiance);
+                        if (nrc_here)
+                            NrcUpdateOnHit(nrc, nrc_path, NrcSurface(nrc_k, origin + dir * hit_t, hn, -dir, albedo), hit_t, 1, throughput, radiance);
                     }
 #else
                     if (s_path_tracing)
@@ -577,8 +583,11 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
 #ifdef NRC_QUERY
-    NrcWriteFinalPathInfo(nrc, nrc_path, float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0));
-    g_NrcDistance[p] = nrc_distance;
+    if (nrc_here)
+    {
+        NrcWriteFinalPathInfo(nrc, nrc_path, float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0));
+        g_NrcDistance[p] = nrc_distance;
+    }
 #endif
     g_Output[p] = float4(texture, open);
     g_ReservoirA[p] = A;
@@ -1387,6 +1396,7 @@ cbuffer TraceConstants : register(b0)
     uint4 g_NrcRaw[6];    // the cache's constants (the SDK's NrcConstants)
     float4 g_NrcOrigin;   // xyz: the structures' eye in the world (the cache works in world positions)
     uint4 g_NrcInfo;      // x: the last frame's cache light (texture index), y: 1 if usable, z: surface distances (resolve)
+    int4 g_NrcSkip;       // pixels already queried by an earlier tile of this frame (left, top, right, bottom)
 };
 RaytracingAccelerationStructure g_Scene : register(t0);
 ByteAddressBuffer g_Vertices : register(t1); // float4 position, float4 TEXCOORD0; three per triangle
@@ -2611,6 +2621,7 @@ namespace
         uint32_t nrc[24];       // RtNrc: the cache's constants (Rhi::RadianceCache::Constants)
         float nrc_origin[4];    // RtNrc: the structures' eye in the world
         uint32_t nrc_info[4];   // RtNrc: last frame's cache light (texture index), usable, surface distances
+        int32_t nrc_skip[4];    // RtNrc: g_NrcSkip, the earlier tiles' rectangle this frame (none: all 0)
     };
 
     // 4x4 inverse (Gauss-Jordan, partial pivoting); false if singular.
@@ -2808,6 +2819,23 @@ bool RtScene::NrcTile(void* restir_constants, Rhi::ComputeBindings& bind, uint32
     std::memcpy(c.nrc, m_nrc_constants, sizeof(c.nrc));
     for (int i = 0; i < 3; i++)
         c.nrc_origin[i] = float(m_built_eye[i]);
+    // The earlier tiles of this frame, as one rectangle (g_NrcSkip): their pixels are queried
+    // and their training points traced once. Condemned 2's two tiles: 0-672, then 608-1280.
+    if (m_nrc_skip_frame != m_frames)
+    {
+        m_nrc_skip_frame = m_frames;
+        std::fill(std::begin(m_nrc_skip), std::end(m_nrc_skip), 0);
+    }
+    std::memcpy(c.nrc_skip, m_nrc_skip, sizeof(c.nrc_skip));
+    {
+        const int32_t r[4] = {int32_t(c.trace.rect[0]), int32_t(c.trace.rect[1]), int32_t(c.trace.rect[2]), int32_t(c.trace.rect[3])};
+        const bool empty = m_nrc_skip[2] <= m_nrc_skip[0] || m_nrc_skip[3] <= m_nrc_skip[1];
+        for (int i = 0; i < 2; i++)
+        {
+            m_nrc_skip[i] = empty ? r[i] : std::min(m_nrc_skip[i], r[i]);
+            m_nrc_skip[2 + i] = empty ? r[2 + i] : std::max(m_nrc_skip[2 + i], r[2 + i]);
+        }
+    }
     c.nrc_origin[3] = 1.0f;
     // The tile's training paths (the training grid's points that land in it).
     {

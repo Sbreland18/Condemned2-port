@@ -163,6 +163,8 @@ private:
     uint32_t m_nrc_width = 0, m_nrc_height = 0;
     double m_nrc_center[3] = {};
     uint64_t m_nrc_frame = UINT64_MAX;       // the frame whose cache work is open
+    uint64_t m_nrc_skip_frame = UINT64_MAX;  // the frame m_nrc_skip is for
+    int32_t m_nrc_skip[4] = {};              // this frame's earlier NRC tiles, as one rectangle (g_NrcSkip)
     uint64_t m_nrc_light_frame = UINT64_MAX; // the frame m_nrc_light holds
     uint64_t m_nrc_frames = 0;
     std::unique_ptr<Rhi::Texture> m_reservoirs[2][3], m_restir_info;

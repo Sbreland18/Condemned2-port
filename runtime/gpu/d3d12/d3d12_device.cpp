@@ -1149,6 +1149,12 @@ namespace
             RadianceCache(D3D12Device& owner, std::unique_ptr<Rhi::D3D12::RadianceCacheBackend> backend)
                 : m_owner(owner), m_backend(std::move(backend))
             {
+                m_owner.m_radiance_backend = m_backend.get(); // its frame is closed after each submit (EndFrame)
+            }
+            ~RadianceCache() override
+            {
+                if (m_owner.m_radiance_backend == m_backend.get())
+                    m_owner.m_radiance_backend = nullptr;
             }
             const std::string& Name() const override { return m_backend->Name(); }
             bool Configure(const Rhi::RadianceCacheSettings& settings) override
@@ -1168,7 +1174,7 @@ namespace
                 m_owner.UavBarrierAll();
                 const bool ok = m_backend->BeginFrame(m_owner.m_list4.Get(), m_owner.m_queue.Get(), max_radiance);
                 m_owner.UavBarrierAll();
-                m_owner.BindRootState();
+                m_owner.ForgetListState(); // the SDK set its own pipeline and bindings
                 return ok;
             }
             Rhi::Buffer* ShaderBuffer(uint32_t index) override
@@ -1203,7 +1209,7 @@ namespace
                 m_owner.UavBarrierAll();
                 const bool ok = m_backend->QueryAndTrain(m_owner.m_list4.Get());
                 m_owner.UavBarrierAll();
-                m_owner.BindRootState();
+                m_owner.ForgetListState(); // the SDK set its own pipeline and bindings
                 return ok;
             }
 
@@ -1497,6 +1503,10 @@ namespace
             m_open = false;
             ID3D12CommandList* lists[] = {m_list.Get()};
             m_queue->ExecuteCommandLists(1, lists);
+            // The Neural Radiance Cache's frame ends once its commands are submitted, as the
+            // SDK's EndFrame asks (NrcD3d12.h), not at the next frame's BeginFrame.
+            if (m_radiance_backend != nullptr)
+                m_radiance_backend->EndFrame(m_queue.Get());
             const uint64_t latency_frame = m_latency_frame.load();
             MarkPresent(Rhi::LatencyMarker::PresentStart, latency_frame);
             if (m_framegen != nullptr)
@@ -4221,6 +4231,15 @@ namespace
             ApplyRasterRayBindings();
         }
 
+        // After an SDK recorded compute work into the command list: our root state again, and
+        // our graphics pipeline no longer assumed bound (the next draw sets it). Render targets
+        // stay: compute work leaves the output-merger state alone.
+        void ForgetListState()
+        {
+            BindRootState();
+            m_current_pipeline = nullptr;
+        }
+
         bool EnsureOpen()
         {
             if (m_open)
@@ -4965,6 +4984,7 @@ namespace
         std::atomic<uint64_t> m_presents{0};
         uint64_t m_slot_waits = 0;
         bool m_slot_timeout_logged = false;
+        Rhi::D3D12::RadianceCacheBackend* m_radiance_backend = nullptr; // the live NRC cache's, if any
         UINT SwapChainFlags() const
         {
             return DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
