@@ -381,3 +381,49 @@ time 175 s and 211.5 s; scratch saves under `build\p41\*`):
   resolution.
 - Parallel runs of the same replay drift apart by a few frames, so the upscaled captures and the
   native capture show nearby rather than identical views.
+
+## Milestone 6c: dynamic resolution, low latency, frame generation
+
+**What it does.** These settings were carried over from the Condemned port: `DynamicResolution`
+(a target fps), `LowLatency = off | on | boost` (Reflex, Anti-Lag 2 or XeLL), and
+`FrameGeneration = dlss | fsr | xess` with `_2x`, `_3x`, `_4x` or `_6x`. This milestone checked
+them on Condemned 2's frame, now that the scene camera (6a) and the upscaled scene (6b) are in
+place. No code changed; the 6b fixes were enough.
+
+**Verified** (RTX 5090, D3D12, `UnlockFrameRate = on`, `VSync = off`, `walk2.txt` replay,
+scratch folders under `build\p42\*`):
+- **Dynamic resolution.**
+  - With FSR Quality, `DynamicResolution = 500` and the ray-traced effects on as GPU load, the
+    log shows: "Dynamic resolution: 853x480 -> 597x336 (GPU 3.62 ms, budget 1.80 ms for 500 fps;
+    change 1)", then 469x264, then 427x240 (the smallest FSR takes). The picture at 427x240 is
+    whole and only softer (`build\p42\drs\sh.png`).
+  - With the raster frame alone, the GPU needs about 0.9 ms, so the size stays at the mode's.
+  - XeSS logs "takes only 753x424 in this mode; the size stays".
+- **Low latency.** "Reflex: On + Boost" on D3D12 and "Reflex: On" on Vulkan. The Reflex report
+  in gameplay reads "simulation start to GPU end 9.3 ms, GPU frame 3.2 ms".
+- **Frame generation in gameplay** (Rock Bottom, the alley walk):
+
+  | Setting | Rendered fps | Displayed fps |
+  |---|---|---|
+  | `dlss_4x` | 88.7 | 354.8 |
+  | `dlss_6x` | 88.8 | 532.9 |
+  | `fsr_2x` | 83.2 | 166.3 |
+  | `xess_2x` (with XeLL) | 77.2 | 154.4 |
+
+  These close the Condemned port's open item: DLSS FG and Multi Frame Generation had never run
+  there.
+- **Frame generation is paused without the 3D scene.** On the menus and loading screens before
+  gameplay, displayed fps equals rendered fps for all three (e.g. "303.8 rendered fps, 303.7
+  displayed fps" at dlss_6x). The first frame with inputs is the first upscaled frame ("DLSS Frame
+  Generation: first frame with inputs (VdSwap #46417)", "Upscaler: first upscaled frame (VdSwap
+  #46418)").
+
+**Limits:**
+- DLSS frame generation generated nothing (displayed = rendered) while three game windows ran
+  side by side on one desktop. FSR and XeSS frame generation still worked in that run. Run alone,
+  DLSS generated every time. Test it with one game window open.
+- `--capture-output` saves rendered frames only, so generated frames have not been inspected
+  image by image. The HUD is given to DLSS-G as UI colour and alpha ("UI colour and alpha given").
+- Anti-Lag 2, its frame types with FSR FG, and XeLL without frame generation need AMD / Intel
+  GPUs (open items).
+- Frame generation is D3D12 only, as in the Condemned port.
