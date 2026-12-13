@@ -73,6 +73,8 @@ private:
     // users' gamepad states this update.
     void UpdatePhotoMode(const std::array<Kernel::PadState, kUsers>& pads, float seconds);
     void UpdateAchievementList(const std::array<Kernel::PadState, kUsers>& pads, uint64_t now_ns);
+    // Main thread, in Update: PC Settings' gamepad controls (runtime/kernel/pc_settings.h).
+    void UpdatePcSettings(const std::array<Kernel::PadState, kUsers>& pads, uint64_t now_ns);
     // Main thread, in Update: the controller prompts (bindings.ini ButtonPrompts) from the
     // gamepad last used: one whose buttons, triggers or sticks moved this update. `connected`:
     // a gamepad that was just connected (-1: none), which counts as used until one is.
@@ -95,6 +97,9 @@ private:
     std::array<uint16_t, kUsers> m_photo_buttons{};
     std::array<uint16_t, kUsers> m_list_buttons{}; // the achievement list's previous buttons
     int m_list_direction = 0;                       // held up (-1) or down (1)
+    std::array<uint16_t, kUsers> m_settings_buttons{}; // PC Settings: the previous buttons
+    int m_settings_direction = 0;                      // held: 1 up, 2 down, 3 left, 4 right
+    uint64_t m_settings_repeat_ns = 0;
     uint64_t m_list_repeat_ns = 0;
     static constexpr int kListPage = 6;             // rows a page key moves
     Port::Photo::Controls m_photo_pending;

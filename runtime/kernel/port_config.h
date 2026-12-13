@@ -64,6 +64,10 @@ namespace Port
         enum class PopupPosition : unsigned char { BottomCenter, BottomLeft, BottomRight, TopLeft, TopCenter, TopRight };
         PopupPosition achievement_position = PopupPosition::BottomCenter;
         bool achievement_sound = true;
+        // Achievements entry in the pause menu (Phase 4 milestone 8, patches/pause_menu.cpp).
+        bool achievements_in_pause_menu = true;
+        // PC Settings entry in the Options menu (Phase 4 milestone 8, patches/pc_settings_menu.cpp).
+        bool pc_settings_in_options = true;
         // System Link without a network (Phase 3, docs/phase3-playable.md "Milestone 7"): the
         // title sees a cable and a private LAN address on a virtual adapter, and every packet
         // it sends is delivered inside this process (no host socket is opened, so nothing
@@ -238,6 +242,9 @@ namespace Port
     // The presenter's: writes the settings of Auto (detected), Ultra, High, Medium or Low for
     // this GPU. Called by SetConfigValue("Preset", ...).
     void SetPresetApplier(void (*applier)(Config::Preset preset));
+    // A setting's value as graphics.ini (or the defaults) last gave it, as written there ("on",
+    // "16:9", "dlss_4x"); "" for a name graphics.ini does not have. Any thread.
+    std::string GetConfigValue(const char* name);
     // What Auto found, for PC Settings > Graphics: the GPU ("RTX 3080 Ti, 12 GB") and the level.
     void SetDetectedGpu(const std::string& gpu, const std::string& level);
     std::string DetectedGpu();

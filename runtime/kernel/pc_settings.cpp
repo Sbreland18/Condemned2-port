@@ -1,0 +1,511 @@
+// The PC Settings page's rows and state (see pc_settings.h).
+#include "pc_settings.h"
+
+#include "achievement_list.h"
+#include "game_pause.h"
+#include "log.h"
+#include "photo_mode.h"
+#include "port_config.h"
+
+#include <algorithm>
+#include <atomic>
+#include <deque>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+namespace
+{
+    struct Choice
+    {
+        const char* text;  // shown
+        const char* value; // as the file writes it
+    };
+
+    enum class Store : uint8_t
+    {
+        Graphics, // graphics.ini (Port::SetConfigValue)
+        Owned,    // bindings.ini or audio.ini (Port::SetOwnedSetting)
+        Binding,  // bindings.ini, a control's inputs
+        Header,
+    };
+
+    struct RowDef
+    {
+        const char* label;
+        const char* key; // the setting's name in its file
+        Store store;
+        std::vector<Choice> choices;
+        const char* help;
+        bool restart = false;
+    };
+
+    const std::vector<Choice> kOnOff = {{"Off", "off"}, {"On", "on"}};
+
+    std::vector<Choice> Range(int first, int last, int step, const char* suffix = "")
+    {
+        static std::deque<std::string> texts; // kept for the program's life; a deque keeps them in place
+        std::vector<Choice> out;
+        for (int v = first; v <= last; v += step)
+        {
+            const std::string& text = texts.emplace_back(std::to_string(v) + suffix);
+            const std::string& value = texts.emplace_back(std::to_string(v));
+            out.push_back({text.c_str(), value.c_str()});
+        }
+        return out;
+    }
+
+    struct Page
+    {
+        const char* name;
+        std::vector<RowDef> rows;
+    };
+
+    const std::vector<Page>& Pages()
+    {
+        static const std::vector<Page> pages = [] {
+            std::vector<Page> p;
+            p.push_back({"Display",
+                         {
+                             {"Aspect ratio", "AspectRatio", Store::Graphics,
+                              {{"Match the display", "auto"}, {"16:9", "16:9"}, {"16:10", "16:10"}, {"21:9", "21:9"}, {"32:9", "32:9"}},
+                              "Wider than 16:9 shows more to the sides; 16:10 shows more above and below. Menus and the HUD stay "
+                              "in the centred 16:9 area.",
+                              true},
+                             {"Borderless fullscreen", "Borderless", Store::Graphics, kOnOff,
+                              "Fill the screen without a window frame. Alt+Enter or F11 also switches."},
+                             {"VSync", "VSync", Store::Graphics, kOnOff,
+                              "Wait for the display's refresh. Off presents at once (tearing, unless the display has VRR, "
+                              "G-Sync or FreeSync)."},
+                             {"Unlocked frame rate", "UnlockFrameRate", Store::Graphics, kOnOff,
+                              "On: each frame is shown as soon as it is drawn. Off: the Xbox 360's 30 frames a second."},
+                             {"Frame rate limit", "FrameRateLimit", Store::Graphics,
+                              {{"None", "0"}, {"30", "30"}, {"60", "60"}, {"75", "75"}, {"90", "90"}, {"120", "120"}, {"144", "144"},
+                               {"165", "165"}, {"240", "240"}},
+                              "The most frames a second with the unlocked frame rate."},
+                             {"Pause when unfocused", "PauseOnFocusLoss", Store::Graphics, kOnOff,
+                              "Pause the game while its window is in the background or minimised."},
+                             {"Background frame rate", "BackgroundFrameRate", Store::Graphics,
+                              {{"None", "0"}, {"15", "15"}, {"30", "30"}, {"60", "60"}},
+                              "The frame-rate cap in the background when the game keeps running there."},
+                             {"Performance overlay", "PerformanceOverlay", Store::Graphics, kOnOff,
+                              "Frame rate, frame times, 1% and 0.1% lows and video memory in the top-left corner (F3)."},
+                             {"HDR", "", Store::Header, {}, ""},
+                             {"HDR10 output", "HDR", Store::Graphics, kOnOff,
+                              "HDR10 when Windows HDR is on for the game's display.", true},
+                             {"Paper white", "PaperWhite", Store::Graphics,
+                              {{"Automatic", "auto"}, {"80 nits", "80"}, {"120 nits", "120"}, {"160 nits", "160"}, {"200 nits", "200"},
+                               {"240 nits", "240"}, {"300 nits", "300"}, {"400 nits", "400"}},
+                              "How bright the game's white is in HDR. Automatic follows Windows' SDR content brightness."},
+                             {"Peak brightness", "PeakBrightness", Store::Graphics,
+                              {{"Automatic", "auto"}, {"400 nits", "400"}, {"600 nits", "600"}, {"800 nits", "800"}, {"1000 nits", "1000"},
+                               {"1500 nits", "1500"}, {"2000 nits", "2000"}, {"4000 nits", "4000"}},
+                              "How far the brightest highlights are expanded in HDR. Automatic: the display's peak."},
+                             {"Black level", "BlackLevel", Store::Graphics, Range(-10, 10, 1),
+                              "HDR black point: below 0 lifts the darkest shades, above 0 crushes them."},
+                         }});
+            p.push_back({"Graphics",
+                         {
+                             {"Graphics API", "Backend", Store::Graphics, {{"DirectX 12", "d3d12"}, {"Vulkan", "vulkan"}},
+                              "The renderer.", true},
+                             {"Upscaler", "Upscaler", Store::Graphics,
+                              {{"Off", "off"}, {"AMD FSR", "fsr"}, {"Intel XeSS", "xess"}, {"NVIDIA DLSS", "dlss"}},
+                              "Temporal upscaling and anti-aliasing. DLSS needs a GeForce RTX GPU."},
+                             {"Upscaler mode", "UpscalerMode", Store::Graphics,
+                              {{"Native", "native"}, {"Quality", "quality"}, {"Balanced", "balanced"}, {"Performance", "performance"},
+                               {"Ultra performance", "ultraperformance"}},
+                              "Native: anti-aliasing only. The others draw the 3D scene at a lower resolution and upscale it."},
+                             {"Dynamic resolution", "DynamicResolution", Store::Graphics,
+                              {{"Off", "off"}, {"30 fps", "30"}, {"45 fps", "45"}, {"60 fps", "60"}, {"90 fps", "90"}, {"120 fps", "120"},
+                               {"144 fps", "144"}},
+                              "With an upscaler: lower the 3D resolution when the GPU cannot reach this frame rate."},
+                             {"Low latency", "LowLatency", Store::Graphics, {{"Off", "off"}, {"On", "on"}, {"On + Boost", "boost"}},
+                              "NVIDIA Reflex on NVIDIA GPUs, AMD Anti-Lag 2 on AMD GPUs."},
+                             {"Frame generation", "FrameGeneration", Store::Graphics,
+                              {{"Off", "off"}, {"AMD FSR", "fsr_2x"}, {"Intel XeSS", "xess_2x"}, {"NVIDIA DLSS 2x", "dlss_2x"},
+                               {"NVIDIA DLSS 3x", "dlss_3x"}, {"NVIDIA DLSS 4x", "dlss_4x"}, {"NVIDIA DLSS 6x", "dlss_6x"}},
+                              "Frames shown per frame rendered (DirectX 12). DLSS needs a GeForce RTX 40 or later; above 2x, an "
+                              "RTX 50."},
+                         }});
+            p.push_back({"Effects",
+                         {
+                             {"Head bob", "HeadBob", Store::Graphics, kOnOff, "The camera's bob while moving.", true},
+                             {"Camera shake", "CameraShake", Store::Graphics, kOnOff, "The camera's kick when Ethan is hurt.", true},
+                             {"Motion blur", "MotionBlur", Store::Graphics, kOnOff, "The blur of fast camera movement.", true},
+                             {"Bloom", "Bloom", Store::Graphics, kOnOff, "The glow around bright lights.", true},
+                             {"Depth of field", "DepthOfField", Store::Graphics, kOnOff, "The blur of what is out of focus.", true},
+                             {"Letterbox", "Letterbox", Store::Graphics, kOnOff, "The black bars of scripted scenes.", true},
+                             {"Accessibility", "", Store::Header, {}, ""},
+                             {"Colour filter", "ColorFilter", Store::Graphics,
+                              {{"Off", "off"}, {"Protanopia", "protanopia"}, {"Deuteranopia", "deuteranopia"}, {"Tritanopia", "tritanopia"}},
+                              "Shifts colours that are hard to tell apart with a colour vision deficiency."},
+                             {"Subtitle size", "SubtitleSize", Store::Graphics,
+                              {{"Normal", "normal"}, {"Large", "large"}, {"Extra large", "extra_large"}},
+                              "From the next level or checkpoint load."},
+                             {"Photo Mode", "PhotoMode", Store::Graphics, kOnOff,
+                              "F9, or Back + right stick click, freezes the game and frees the camera."},
+                         }});
+            p.push_back({"Audio",
+                         {
+                             {"Volume", "Volume", Store::Owned,
+                              {{"0%", "0"}, {"10%", "0.1"}, {"20%", "0.2"}, {"30%", "0.3"}, {"40%", "0.4"}, {"50%", "0.5"},
+                               {"60%", "0.6"}, {"70%", "0.7"}, {"80%", "0.8"}, {"90%", "0.9"}, {"100%", "1"}},
+                              "The port's master volume, on top of the game's own volume settings."},
+                             {"Dynamic range", "DynamicRange", Store::Owned,
+                              {{"Home theater", "home_theater"}, {"Headphones", "headphones"}, {"Night", "night"}},
+                              "Home theater: the full range. Headphones and Night bring quiet and loud sounds closer."},
+                             {"Mute when unfocused", "MuteOnFocusLoss", Store::Owned, kOnOff,
+                              "Silence the game while its window is in the background."},
+                         }});
+            Page controls{"Controls",
+                          {
+                              {"Mouse aim", "MouseAim", Store::Owned, {{"Direct", "direct"}, {"Stick", "stick"}},
+                               "Direct: the mouse turns the camera without dead zone or acceleration. Stick: the mouse drives the "
+                               "right stick."},
+                              {"Mouse sensitivity", "MouseSensitivity", Store::Owned,
+                               {{"0.25", "0.25"}, {"0.5", "0.5"}, {"0.75", "0.75"}, {"1", "1"}, {"1.25", "1.25"}, {"1.5", "1.5"},
+                                {"2", "2"}, {"2.5", "2.5"}, {"3", "3"}, {"4", "4"}},
+                               "How far the camera turns per mouse count."},
+                              {"Invert look", "InvertY", Store::Owned, kOnOff, "Mouse up looks down."},
+                              {"Gyro aim", "GyroAim", Store::Owned, kOnOff,
+                               "Turn the camera by turning a controller with a gyroscope (DualSense, Steam Deck)."},
+                              {"Gyro sensitivity", "GyroSensitivity", Store::Owned,
+                               {{"0.5", "0.5"}, {"0.75", "0.75"}, {"1", "1"}, {"1.5", "1.5"}, {"2", "2"}, {"3", "3"}},
+                               "Degrees of camera per degree of controller."},
+                              {"Adaptive triggers", "AdaptiveTriggers", Store::Owned, kOnOff, "DualSense trigger resistance."},
+                              {"Button prompts", "ButtonPrompts", Store::Owned,
+                               {{"Automatic", "auto"}, {"Xbox", "xbox"}, {"PlayStation", "playstation"}},
+                               "Automatic follows the controller used last."},
+                              {"Keyboard and mouse", "", Store::Header, {}, ""},
+                          }};
+            // Every control of bindings.ini, with what it does in Condemned 2.
+            const std::pair<const char*, const char*> kBinds[] = {
+                {"Move forward", "MoveForward"},
+                {"Move back", "MoveBack"},
+                {"Move left", "MoveLeft"},
+                {"Move right", "MoveRight"},
+                {"Walk", "Walk"},
+                {"Sprint", "LB"},
+                {"Left fist, zoom, aim", "LeftTrigger"},
+                {"Right fist, fire", "RightTrigger"},
+                {"Action", "A"},
+                {"Flashlight", "B"},
+                {"Forensic tool", "X"},
+                {"Health and ammo check", "Y"},
+                {"Throw", "RB"},
+                {"Hook", "LeftStickClick"},
+                {"Kick", "RightStickClick"},
+                {"Stun gun", "DpadUp"},
+                {"Holster", "DpadDown"},
+                {"D-pad left", "DpadLeft"},
+                {"D-pad right", "DpadRight"},
+                {"Pause menu", "Start"},
+                {"Objectives", "Back"},
+                {"Menu back", "MenuBack"},
+                {"Look up", "LookUp"},
+                {"Look down", "LookDown"},
+                {"Look left", "LookLeft"},
+                {"Look right", "LookRight"},
+            };
+            for (const auto& [label, key] : kBinds)
+                controls.rows.push_back({label, key, Store::Binding, {},
+                                         "Enter or A: press the new key or mouse button. Backspace or X: unbind. Left / Right: "
+                                         "the first or second input."});
+            p.push_back(std::move(controls));
+            p.push_back({"Achievements",
+                         {
+                             {"Pop-ups", "AchievementPopups", Store::Graphics, kOnOff, "Show a pop-up when an achievement unlocks."},
+                             {"Pop-up position", "AchievementPosition", Store::Graphics,
+                              {{"Bottom centre", "bottom_center"}, {"Bottom left", "bottom_left"}, {"Bottom right", "bottom_right"},
+                               {"Top left", "top_left"}, {"Top centre", "top_center"}, {"Top right", "top_right"}},
+                              "Where the pop-up appears."},
+                             {"Unlock sound", "AchievementSound", Store::Graphics, kOnOff, "The chime with the pop-up."},
+                             {"In the pause menu", "AchievementsInPauseMenu", Store::Graphics, kOnOff,
+                              "An Achievements entry in the pause menu.", true},
+                             {"PC Settings in Options", "PcSettingsInOptions", Store::Graphics, kOnOff,
+                              "This page's entry in the Options menu. Off: edit graphics.ini instead.", true},
+                         }});
+            return p;
+        }();
+        return pages;
+    }
+
+    std::mutex g_mutex; // everything below
+    std::atomic<bool> g_open{false};
+    std::atomic<bool> g_open_request{false};
+    std::atomic<bool> g_capturing{false};
+    int g_page = 0, g_row = 0, g_slot = 0;
+    std::string g_status;
+
+    const RowDef& Row(int page, int row)
+    {
+        return Pages()[size_t(page)].rows[size_t(row)];
+    }
+
+    int RowCount(int page)
+    {
+        return int(Pages()[size_t(page)].rows.size());
+    }
+
+    // The first selectable row from `row` in `direction`, or `row` if none.
+    int Selectable(int page, int row, int direction)
+    {
+        for (int r = row; r >= 0 && r < RowCount(page); r += direction)
+            if (Row(page, r).store != Store::Header)
+                return r;
+        return -1;
+    }
+
+    std::string Value(const RowDef& row)
+    {
+        return row.store == Store::Graphics ? Port::GetConfigValue(row.key) : Port::GetOwnedSetting(row.key);
+    }
+
+    bool SameValue(const char* a, const std::string& b)
+    {
+        if (_stricmp(a, b.c_str()) == 0)
+            return true;
+        char *end_a = nullptr, *end_b = nullptr;
+        const double x = strtod(a, &end_a), y = strtod(b.c_str(), &end_b);
+        return *a != 0 && !b.empty() && *end_a == 0 && *end_b == 0 && x == y;
+    }
+
+    // The index of the row's current value among its choices, -1 if it is not one of them.
+    int ChoiceIndex(const RowDef& row, const std::string& value)
+    {
+        for (size_t i = 0; i < row.choices.size(); i++)
+            if (SameValue(row.choices[i].value, value))
+                return int(i);
+        return -1;
+    }
+
+    // A binding row's inputs ("none" when unbound).
+    std::vector<std::string> Inputs(const RowDef& row)
+    {
+        std::vector<std::string> out;
+        const std::string text = Port::GetOwnedSetting(row.key);
+        if (text == "none")
+            return out;
+        size_t at = 0;
+        while (at <= text.size())
+        {
+            const size_t comma = std::min(text.find(',', at), text.size());
+            std::string item = text.substr(at, comma - at);
+            while (!item.empty() && item.front() == ' ')
+                item.erase(item.begin());
+            if (!item.empty())
+                out.push_back(item);
+            at = comma + 1;
+        }
+        return out;
+    }
+
+    bool SetBinding(const RowDef& row, const std::vector<std::string>& inputs)
+    {
+        std::string text;
+        for (const std::string& s : inputs)
+            text += (text.empty() ? "" : ", ") + s;
+        const bool ok = Port::SetOwnedSetting(row.key, text.empty() ? "none" : text);
+        g_status = ok ? std::string(row.label) + ": " + (text.empty() ? "unbound" : text) + ", saved to bindings.ini"
+                      : std::string(row.label) + ": not changed";
+        LOG_PATCH(INFO, "PC Settings: %s = %s (%s)", row.key, text.c_str(), ok ? "saved" : "refused");
+        return ok;
+    }
+
+    // Step a choice row's value by `step` (wrapping) and save it. Under g_mutex.
+    void Step(const RowDef& row, int step)
+    {
+        if (row.choices.size() < 2)
+            return;
+        const int n = int(row.choices.size());
+        const int at = ChoiceIndex(row, Value(row));
+        const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
+        const Choice& c = row.choices[size_t(next)];
+        const bool ok = row.store == Store::Graphics ? Port::SetConfigValue(row.key, c.value) : Port::SetOwnedSetting(row.key, c.value);
+        if (ok && row.store == Store::Graphics && _stricmp(row.key, "Borderless") == 0)
+            Port::RequestBorderless(_stricmp(c.value, "on") == 0);
+        const char* file = row.store == Store::Graphics ? "graphics.ini"
+                           : (_stricmp(row.key, "Volume") == 0 || _stricmp(row.key, "DynamicRange") == 0 ||
+                              _stricmp(row.key, "MuteOnFocusLoss") == 0)
+                               ? "audio.ini"
+                               : "bindings.ini";
+        g_status = ok ? std::string(row.label) + ": " + c.text + ", saved to " + file + (row.restart ? " (applies at the next start)" : "")
+                      : std::string(row.label) + ": " + c.text + " was not accepted";
+        LOG_PATCH(INFO, "PC Settings: %s = %s (%s)", row.key, c.value, ok ? "saved" : "refused");
+    }
+}
+
+namespace Port::PcSettings
+{
+    void RequestOpen()
+    {
+        g_open_request = true;
+    }
+
+    bool TakeOpenRequest()
+    {
+        return g_open_request.exchange(false);
+    }
+
+    void Open()
+    {
+        if (g_open || Port::Photo::Active() || Port::AchievementList::IsOpen())
+            return;
+        std::lock_guard lock(g_mutex);
+        g_row = Selectable(g_page, std::min(g_row, RowCount(g_page) - 1), 1);
+        g_slot = 0;
+        g_status.clear();
+        g_open = true;
+        Kernel::SetClocksStopped(true);
+        LOG_PATCH(INFO, "PC Settings: open (world frozen)");
+    }
+
+    void Close()
+    {
+        if (!g_open)
+            return;
+        g_capturing = false;
+        g_open = false;
+        Kernel::SetClocksStopped(false);
+        LOG_PATCH(INFO, "PC Settings: closed");
+    }
+
+    bool IsOpen()
+    {
+        return g_open.load(std::memory_order_relaxed);
+    }
+
+    bool Capturing()
+    {
+        return g_capturing.load(std::memory_order_relaxed);
+    }
+
+    void Navigate(Nav nav)
+    {
+        if (!g_open)
+            return;
+        if (g_capturing)
+        {
+            if (nav == Nav::Back)
+            {
+                std::lock_guard lock(g_mutex);
+                g_capturing = false;
+                g_status = "Binding not changed";
+            }
+            return;
+        }
+        if (nav == Nav::Back)
+        {
+            Close();
+            return;
+        }
+        std::lock_guard lock(g_mutex);
+        const int pages = int(Pages().size());
+        switch (nav)
+        {
+        case Nav::PrevPage:
+        case Nav::NextPage:
+            g_page = (g_page + (nav == Nav::NextPage ? 1 : -1) + pages) % pages;
+            g_row = Selectable(g_page, 0, 1);
+            g_slot = 0;
+            g_status.clear();
+            return;
+        case Nav::Up:
+        case Nav::Down:
+        {
+            const int direction = nav == Nav::Down ? 1 : -1;
+            int next = Selectable(g_page, g_row + direction, direction);
+            if (next < 0) // wrap around
+                next = Selectable(g_page, direction > 0 ? 0 : RowCount(g_page) - 1, direction);
+            g_row = next;
+            return;
+        }
+        default:
+            break;
+        }
+        const RowDef& row = Row(g_page, g_row);
+        if (row.store == Store::Binding)
+        {
+            if (nav == Nav::Left || nav == Nav::Right)
+                g_slot = nav == Nav::Right ? 1 : 0;
+            else if (nav == Nav::Accept)
+            {
+                g_capturing = true;
+                g_status = std::string("Press a key or mouse button for ") + row.label + " (Escape: cancel)";
+            }
+            else if (nav == Nav::Clear)
+            {
+                std::vector<std::string> inputs = Inputs(row);
+                if (size_t(g_slot) < inputs.size())
+                {
+                    inputs.erase(inputs.begin() + g_slot);
+                    SetBinding(row, inputs);
+                }
+            }
+            return;
+        }
+        if (nav == Nav::Left)
+            Step(row, -1);
+        else if (nav == Nav::Right || nav == Nav::Accept)
+            Step(row, 1);
+    }
+
+    void Capture(bool mouse, uint32_t code, const std::string& name)
+    {
+        (void)mouse;
+        (void)code;
+        if (!g_capturing || name.empty())
+            return;
+        std::lock_guard lock(g_mutex);
+        g_capturing = false;
+        const RowDef& row = Row(g_page, g_row);
+        std::vector<std::string> inputs = Inputs(row);
+        // The selected slot takes the input; an input already in the other slot moves.
+        std::erase_if(inputs, [&](const std::string& s) { return _stricmp(s.c_str(), name.c_str()) == 0; });
+        if (size_t(g_slot) < inputs.size())
+            inputs[size_t(g_slot)] = name;
+        else
+            inputs.push_back(name);
+        if (inputs.size() > 2)
+            inputs.resize(2);
+        SetBinding(row, inputs);
+    }
+
+    View Snapshot()
+    {
+        View v;
+        std::lock_guard lock(g_mutex);
+        for (const Page& p : Pages())
+            v.pages.push_back(p.name);
+        v.page = g_page;
+        v.selected = g_row;
+        v.slot = g_slot;
+        v.capturing = g_capturing;
+        v.status = g_status;
+        for (const RowDef& row : Pages()[size_t(g_page)].rows)
+        {
+            RowView r;
+            r.label = row.label;
+            r.header = row.store == Store::Header;
+            r.binding = row.store == Store::Binding;
+            r.restart = row.restart;
+            if (r.binding)
+            {
+                const std::vector<std::string> inputs = Inputs(row);
+                r.value = inputs.size() > 0 ? inputs[0] : "";
+                r.value2 = inputs.size() > 1 ? inputs[1] : "";
+            }
+            else if (!r.header)
+            {
+                const std::string value = Value(row);
+                const int at = ChoiceIndex(row, value);
+                r.value = at >= 0 ? row.choices[size_t(at)].text : value;
+                r.can_change = row.choices.size() > 1;
+            }
+            v.rows.push_back(std::move(r));
+        }
+        if (g_row >= 0 && g_row < RowCount(g_page))
+            v.help = Row(g_page, g_row).help;
+        return v;
+    }
+}

@@ -33,6 +33,10 @@
 //                      kept in the profile like any unlock: use with a scratch save folder)
 //   --show-achievements S  open the achievement list S seconds after the window opens (as
 //                      F4 or Back + L3 would; for checking the list in captures)
+//   --host-key NAME@S[,NAME@S...]  hand the host input a key press (SDL scancode name, e.g.
+//                      Escape or F4) S seconds after the window opens, as the keyboard would: it
+//                      reaches what the port draws over the game (the achievement list), which
+//                      --press and --replay-input (the title's pads) do not
 //   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
 //                      at B (for checking PauseOnFocusLoss / BackgroundFrameRate in scripted runs)
 //   --config-dir DIR   read and write graphics.ini, bindings.ini and audio.ini in DIR instead of
@@ -154,6 +158,7 @@ int main(int argc, char** argv)
     std::vector<std::pair<uint16_t, double>> test_achievements; // --test-achievement
     double show_achievements_at = -1.0;                          // --show-achievements
     double unfocus_at = -1.0, refocus_at = -1.0;                // --unfocus
+    std::vector<std::pair<SDL_Scancode, double>> host_keys;       // --host-key
     for (int i = 1; i < argc;)
     {
         int consumed = 0;
@@ -206,6 +211,23 @@ int main(int argc, char** argv)
             mute = true, consumed = 1;
         else if (strcmp(argv[i], "--prebuild-shaders") == 0)
             prebuild_shaders = true, consumed = 1;
+        else if (strcmp(argv[i], "--host-key") == 0 && i + 1 < argc)
+        {
+            std::string list = argv[i + 1];
+            for (size_t at = 0; at < list.size();)
+            {
+                const size_t comma = std::min(list.find(',', at), list.size());
+                const std::string item = list.substr(at, comma - at);
+                const size_t sign = item.find('@');
+                const SDL_Scancode key = sign == std::string::npos ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(item.substr(0, sign).c_str());
+                if (key == SDL_SCANCODE_UNKNOWN)
+                    fprintf(stderr, "--host-key: \"%s\" is not NAME@SECONDS with an SDL key name\n", item.c_str());
+                else
+                    host_keys.emplace_back(key, strtod(item.c_str() + sign + 1, nullptr));
+                at = comma + 1;
+            }
+            consumed = 2;
+        }
         else if (strcmp(argv[i], "--unfocus") == 0 && i + 1 < argc)
         {
             char* end = nullptr;
@@ -446,6 +468,22 @@ int main(int argc, char** argv)
             Kernel::EndProcess(0); // guest threads are still running; end them with the process
         }
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        for (auto it = host_keys.begin(); it != host_keys.end();)
+            if (elapsed >= it->second)
+            {
+                LOG_KERNEL(INFO, "--host-key: %s", SDL_GetScancodeName(it->first));
+                SDL_Event key{};
+                key.type = SDL_EVENT_KEY_DOWN;
+                key.key.scancode = it->first;
+                key.key.down = true;
+                input.HandleEvent(key);
+                key.type = SDL_EVENT_KEY_UP;
+                key.key.down = false;
+                input.HandleEvent(key);
+                it = host_keys.erase(it);
+            }
+            else
+                ++it;
         if (unfocus_at >= 0.0 && elapsed >= unfocus_at)
         {
             LOG_KERNEL(INFO, "--unfocus: window focus lost (simulated)");

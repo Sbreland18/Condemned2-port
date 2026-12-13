@@ -79,6 +79,7 @@ void Presenter::ApplyColorFilter(Port::Config::ColorFilter filter)
 Presenter::~Presenter()
 {
     m_device.reset();
+    m_pc_settings.reset();
     m_achievement_list.reset();
     m_achievement_popup.reset(); // its texture is unregistered from the context
     m_overlay.reset(); // after the device: its Dear ImGui backend needs the context
@@ -224,6 +225,8 @@ bool Presenter::Init(uint32_t width, uint32_t height, int gpu_validation, bool s
     m_achievement_popup = std::make_unique<AchievementPopup>();
     m_achievement_list = std::make_unique<AchievementList>(*m_achievement_popup);
     m_overlay->AddPanel(m_achievement_list.get()); // under the pop-up
+    m_pc_settings = std::make_unique<PcSettingsPanel>(*m_achievement_popup);
+    m_overlay->AddPanel(m_pc_settings.get());
     m_overlay->AddPanel(m_achievement_popup.get());
     m_title_time_ns = SDL_GetTicksNS();
     m_init_time_ns = SDL_GetTicksNS();

@@ -43,6 +43,7 @@
 //    texts elsewhere use other keys.
 
 #include "log.h"
+#include "menu_patches.h"
 #include "port_config.h"
 
 #include <ppc_recomp_shared.h>
@@ -145,12 +146,16 @@ PPC_FUNC(sub_82214CD8)
 {
     const uint32_t stream = ctx.r3.u32;
     __imp__sub_82214CD8(ctx, base);
-    if (!Enabled() || stream == 0)
+    if (stream == 0)
         return;
     const uint32_t out = PPC_LOAD_U32(stream + 56);
     const uint32_t length = PPC_LOAD_U32(stream + 60);
-    if (out != 0 && length != 0 && length <= 0x100000)
+    if (out == 0 || length == 0 || length > 0x100000)
+        return;
+    if (Enabled())
         PatchChunk(base + out, length);
+    MenuPatches::PauseMenuChunk(base + out, length);  // patches/pause_menu.cpp
+    MenuPatches::PcSettingsChunk(base + out, length); // patches/pc_settings_menu.cpp
 }
 
 // The movie text translator (see the header).
@@ -160,6 +165,28 @@ PPC_FUNC(sub_821C3C58)
     static const char kLink[] = "#IDS_SYSTEM_LINK";
     static const char kSuffix[] = " (offline)";
     const uint32_t out = ctx.r4.u32, size = ctx.r5.u32, key = ctx.r6.u32;
+    // The pause menu's Achievements row (patches/pause_menu.cpp): translate the game's own key
+    // instead, written into the output buffer as below.
+    if (key != 0 && out != 0)
+        if (const char* other = MenuPatches::PauseMenuKey(base + key); other != nullptr && std::strlen(other) < size)
+        {
+            for (size_t i = 0; i <= std::strlen(other); i++)
+                PPC_STORE_U8(out + uint32_t(i), uint8_t(other[i]));
+            ctx.r6.u64 = out;
+            __imp__sub_821C3C58(ctx, base);
+            return;
+        }
+    // The Options menu's PC Settings row (patches/pc_settings_menu.cpp): the text itself.
+    if (key != 0 && out != 0 && size != 0)
+        if (const char* text = MenuPatches::PcSettingsText(base + key); text != nullptr)
+        {
+            uint32_t n = 0;
+            for (; text[n] != 0 && n + 1 < size; n++)
+                PPC_STORE_U8(out + n, uint8_t(text[n]));
+            PPC_STORE_U8(out + n, 0);
+            ctx.r3.u64 = n;
+            return;
+        }
     auto is_key = [&](const char* text, uint32_t length) {
         for (uint32_t i = 0; i <= length; i++) // includes the terminator
             if (PPC_LOAD_U8(key + i) != uint8_t(text[i]))

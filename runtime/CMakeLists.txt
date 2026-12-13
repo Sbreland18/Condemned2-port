@@ -75,6 +75,7 @@ add_library(Condemned2Kernel STATIC
     kernel/achievements.cpp
     kernel/achievements_xex.cpp
     kernel/achievement_list.cpp
+    kernel/pc_settings.cpp
     kernel/kernel_xam_user.cpp
     kernel/kernel_xma.cpp
     kernel/port_config.cpp

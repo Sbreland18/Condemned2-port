@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -103,6 +104,13 @@ PerformanceOverlay = off
 AchievementPopups = on
 AchievementPosition = bottom_center
 AchievementSound = on
+# A PC Settings entry in the game's Options menu, in the row the Xbox 360 used to choose a storage
+# device: it opens the port's settings (display, graphics, effects, audio, controls with key
+# bindings, achievements), saved to this file, bindings.ini and audio.ini. off: the original row.
+PcSettingsInOptions = on
+# An Achievements entry in the pause menu (Start), in the row the game keeps for PCs: it opens the
+# achievement list; closing the list returns to the menu. off: the pause menu as on the Xbox 360.
+AchievementsInPauseMenu = on
 
 # System Link without a network: on gives the game a virtual LAN inside this program, so a
 # System Link match can be hosted alone; nothing is sent outside the PC. off: no network
@@ -320,7 +328,20 @@ Preset = custom
         }
 
         // Returns the number of settings that were read without a problem.
-        int Apply(std::istream& in, const char* source, Config& c)
+        // Every setting's value as its accepted line gave it ("on", "16:9", "dlss_4x"), by its
+        // name in lower case, for the PC Settings page (GetConfigValue). Under g_values_mutex.
+        std::mutex g_values_mutex;
+        std::map<std::string, std::string> g_values;
+
+        std::string Lower(std::string s)
+        {
+            for (char& ch : s)
+                ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            return s;
+        }
+
+        // values: if given, each accepted line's value is recorded by its name in lower case.
+        int Apply(std::istream& in, const char* source, Config& c, std::map<std::string, std::string>* values = nullptr)
         {
             int good = 0;
             std::string line;
@@ -399,6 +420,10 @@ Preset = custom
                     ok = ParseBool(value, c.achievement_popups);
                 else if (Is(name, "AchievementSound"))
                     ok = ParseBool(value, c.achievement_sound);
+                else if (Is(name, "PcSettingsInOptions"))
+                    ok = ParseBool(value, c.pc_settings_in_options);
+                else if (Is(name, "AchievementsInPauseMenu"))
+                    ok = ParseBool(value, c.achievements_in_pause_menu);
                 else if (Is(name, "SystemLinkOffline"))
                     ok = ParseBool(value, c.system_link_offline);
                 else if (Is(name, "AchievementPosition"))
@@ -634,7 +659,11 @@ Preset = custom
                 if (!ok)
                     LOG_PATCH(WARN, "%s:%d: invalid value \"%s\" for %s", source, number, value.c_str(), name.c_str());
                 else
+                {
                     good++;
+                    if (values != nullptr)
+                        (*values)[Is(name, "Reflex") ? std::string("lowlatency") : Lower(name)] = value;
+                }
             }
             return good;
         }
@@ -748,9 +777,15 @@ Preset = custom
         const std::string line = std::string(name) + " = " + value;
         std::istringstream in(line);
         Config c = g_config;
-        if (Apply(in, "PC Settings", c) != 1)
+        std::map<std::string, std::string> values;
+        if (Apply(in, "PC Settings", c, &values) != 1)
             return false;
         g_config = c;
+        {
+            std::lock_guard lock(g_values_mutex);
+            for (auto& [key, v] : values)
+                g_values[key] = v;
+        }
 
         // Rewrite the file: the setting's line replaced, everything else kept. A key's earlier
         // name is replaced too (Reflex became LowLatency).
@@ -787,6 +822,13 @@ Preset = custom
     void AddSettingsOwner(SettingsOwner* owner)
     {
         g_settings_owners.push_back(owner);
+    }
+
+    std::string GetConfigValue(const char* name)
+    {
+        std::lock_guard lock(g_values_mutex);
+        const auto it = g_values.find(Lower(name));
+        return it != g_values.end() ? it->second : std::string();
     }
 
     std::string GetOwnedSetting(const char* name)
@@ -917,8 +959,9 @@ Preset = custom
     {
         g_config_path = path;
         Config c;
+        std::map<std::string, std::string> values;
         std::istringstream defaults(kDefaultFile);
-        Apply(defaults, "default graphics settings", c);
+        Apply(defaults, "default graphics settings", c, &values);
         std::ifstream file(path);
         if (!file)
         {
@@ -928,8 +971,12 @@ Preset = custom
                 LOG_PATCH(WARN, "Graphics settings: %s could not be written; using the defaults", path.c_str());
         }
         else
-            Apply(file, path.c_str(), c);
+            Apply(file, path.c_str(), c, &values);
         g_config = c;
+        {
+            std::lock_guard lock(g_values_mutex);
+            g_values = std::move(values);
+        }
         LOG_PATCH(INFO, "Graphics settings: unlocked frame rate %s, limit %.0f fps, vsync %s; HDR %s, paper white %s, peak %s",
                   c.unlock_fps ? "on" : "off", static_cast<double>(c.fps_limit), c.vsync ? "on" : "off", c.hdr ? "on" : "off",
                   c.paper_white > 0 ? std::to_string(int(c.paper_white)).c_str() : "auto",

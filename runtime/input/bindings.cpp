@@ -224,3 +224,24 @@ Bindings LoadBindings(const std::string& path)
               b.prompts == Bindings::Prompts::Auto ? "auto" : b.prompts == Bindings::Prompts::Xbox ? "xbox" : "playstation");
     return b;
 }
+
+const char* ControlName(Control control)
+{
+    return size_t(control) < size_t(Control::Count) ? kControlNames[size_t(control)] : "";
+}
+
+std::string InputName(const Binding& binding)
+{
+    if (binding.mouse)
+        return binding.code >= 1 && binding.code <= 5 ? kMouseButtonNames[binding.code] : "";
+    return SDL_GetScancodeName(SDL_Scancode(binding.code));
+}
+
+std::string BindingText(const Bindings& bindings, Control control)
+{
+    std::string text;
+    for (const Binding& b : bindings.list)
+        if (b.control == control)
+            text += (text.empty() ? "" : ", ") + InputName(b);
+    return text;
+}

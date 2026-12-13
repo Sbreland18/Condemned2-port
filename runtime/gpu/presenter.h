@@ -58,6 +58,7 @@ private:
     std::unique_ptr<PerfOverlay> m_overlay; // F3 / PerformanceOverlay
     std::unique_ptr<AchievementPopup> m_achievement_popup; // drawn by m_overlay; destroyed before it
     std::unique_ptr<AchievementList> m_achievement_list;   // F4; uses the pop-up's icons
+    std::unique_ptr<PcSettingsPanel> m_pc_settings;        // Options > PC Settings
     std::unique_ptr<Rhi::Device> m_device;
     std::atomic<uint32_t> m_pending_width{0}, m_pending_height{0}; // resize requested by the main thread
     std::atomic<uint64_t> m_presented{0};

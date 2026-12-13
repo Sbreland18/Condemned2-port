@@ -1,5 +1,6 @@
 #include "host_input.h"
 #include "log.h"
+#include "pc_settings.h"
 #include "port_config.h"
 
 #include <SDL3/SDL.h>
@@ -225,7 +226,7 @@ void HostInput::HandleEvent(const SDL_Event& e)
                     OnGyro(user, e.gsensor.data, e.gsensor.sensor_timestamp);
         return;
     case SDL_EVENT_MOUSE_MOTION:
-        if (Port::AchievementList::IsOpen())
+        if (Port::AchievementList::IsOpen() || Port::PcSettings::IsOpen())
             return; // the list has the screen; the player's view stays still
         if (m_captured && Port::Photo::Active())
         {
@@ -244,6 +245,21 @@ void HostInput::HandleEvent(const SDL_Event& e)
             m_mouse_dx += e.motion.xrel, m_mouse_dy += e.motion.yrel; // (knobs, antennas: a prompt)
         return;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (Port::PcSettings::IsOpen())
+        {
+            // PC Settings: a binding takes the button; otherwise left click changes the value,
+            // right click or the back button closes.
+            if (Port::PcSettings::Capturing())
+            {
+                if (e.button.button >= 1 && e.button.button <= 5)
+                    Port::PcSettings::Capture(true, e.button.button, InputName({Control::A, true, e.button.button}));
+            }
+            else if (e.button.button == SDL_BUTTON_LEFT)
+                Port::PcSettings::Navigate(Port::PcSettings::Nav::Accept);
+            else if (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1)
+                Port::PcSettings::Navigate(Port::PcSettings::Nav::Back);
+            return;
+        }
         if (Port::AchievementList::IsOpen() && (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1))
         {
             Port::AchievementList::RequestToggle(); // right click or the mouse's back button closes it
@@ -253,7 +269,12 @@ void HostInput::HandleEvent(const SDL_Event& e)
             SetMouseCaptured(true); // the capturing click is not passed on
         return;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (Port::AchievementList::IsOpen())
+        if (Port::PcSettings::IsOpen() && !Port::PcSettings::Capturing())
+        {
+            if (e.wheel.y != 0)
+                Port::PcSettings::Navigate(e.wheel.y > 0 ? Port::PcSettings::Nav::Up : Port::PcSettings::Nav::Down);
+        }
+        else if (Port::AchievementList::IsOpen())
             Port::AchievementList::Move(e.wheel.y > 0 ? -1 : e.wheel.y < 0 ? 1 : 0);
         else if (Port::Photo::Active())
             m_photo_pending.zoom += e.wheel.y;
@@ -261,6 +282,65 @@ void HostInput::HandleEvent(const SDL_Event& e)
     case SDL_EVENT_KEY_DOWN:
         if (e.key.scancode == SDL_SCANCODE_F10)
             SetMouseCaptured(false);
+        if (Port::PcSettings::IsOpen())
+        {
+            using Port::PcSettings::Nav;
+            if (Port::PcSettings::Capturing())
+            {
+                // The key pressed becomes the binding; Escape stops waiting.
+                if (e.key.repeat)
+                    return;
+                if (e.key.scancode == SDL_SCANCODE_ESCAPE)
+                    Port::PcSettings::Navigate(Nav::Back);
+                else
+                    Port::PcSettings::Capture(false, uint32_t(e.key.scancode), InputName({Control::A, false, uint32_t(e.key.scancode)}));
+                return;
+            }
+            switch (e.key.scancode)
+            {
+            case SDL_SCANCODE_UP:
+                Port::PcSettings::Navigate(Nav::Up);
+                break;
+            case SDL_SCANCODE_DOWN:
+                Port::PcSettings::Navigate(Nav::Down);
+                break;
+            case SDL_SCANCODE_LEFT:
+                Port::PcSettings::Navigate(Nav::Left);
+                break;
+            case SDL_SCANCODE_RIGHT:
+                Port::PcSettings::Navigate(Nav::Right);
+                break;
+            case SDL_SCANCODE_RETURN:
+            case SDL_SCANCODE_KP_ENTER:
+            case SDL_SCANCODE_SPACE:
+                if (!e.key.repeat)
+                    Port::PcSettings::Navigate(Nav::Accept);
+                break;
+            case SDL_SCANCODE_BACKSPACE:
+            case SDL_SCANCODE_DELETE:
+                if (!e.key.repeat)
+                    Port::PcSettings::Navigate(Nav::Clear);
+                break;
+            case SDL_SCANCODE_PAGEUP:
+            case SDL_SCANCODE_Q:
+                if (!e.key.repeat)
+                    Port::PcSettings::Navigate(Nav::PrevPage);
+                break;
+            case SDL_SCANCODE_PAGEDOWN:
+            case SDL_SCANCODE_E:
+            case SDL_SCANCODE_TAB:
+                if (!e.key.repeat)
+                    Port::PcSettings::Navigate(Nav::NextPage);
+                break;
+            case SDL_SCANCODE_ESCAPE:
+                if (!e.key.repeat)
+                    Port::PcSettings::Navigate(Nav::Back);
+                break;
+            default:
+                break;
+            }
+            return;
+        }
         if (Port::AchievementList::IsOpen())
         {
             // The list takes the keyboard (repeats too, for holding a key down the list).
@@ -357,7 +437,7 @@ bool HostInput::TakeLookDelta(float& yaw_degrees, float& pitch_degrees)
     std::lock_guard lock(m_mutex); // m_bindings changes under it (ApplyBindings)
     if (!m_bindings.mouse_aim_direct && !m_bindings.gyro_aim)
         return false;
-    if (Port::Photo::Active() || Port::AchievementList::IsOpen()) // the player's view stays still
+    if (Port::Photo::Active() || Port::AchievementList::IsOpen() || Port::PcSettings::IsOpen()) // the player's view stays still
     {
         yaw_degrees = pitch_degrees = 0;
         m_look_dx = m_look_dy = 0;
@@ -505,11 +585,14 @@ void HostInput::Update()
         if (m_pads[user] != nullptr)
             gamepads[user] = ReadGamepad(m_pads[user]);
     UpdatePhotoMode(gamepads, seconds);
+    if (Port::PcSettings::TakeOpenRequest())
+        Port::PcSettings::Open();
+    UpdatePcSettings(gamepads, now_ns);
     UpdateAchievementList(gamepads, now_ns);
     UpdatePrompts(gamepads, std::exchange(m_just_connected, -1));
-    // In Photo Mode and while the achievement list is open the title sees idle pads (held
-    // buttons are released as keystrokes).
-    const bool active = Port::Photo::Active() || Port::AchievementList::IsOpen();
+    // In Photo Mode and while the achievement list or PC Settings is open the title sees idle
+    // pads (held buttons are released as keystrokes).
+    const bool active = Port::Photo::Active() || Port::AchievementList::IsOpen() || Port::PcSettings::IsOpen();
     if (m_photo_was_active && !active)
         m_photo_release = true;
     m_photo_was_active = active;
@@ -556,6 +639,59 @@ void HostInput::Update()
     }
 }
 
+void HostInput::UpdatePcSettings(const std::array<Kernel::PadState, kUsers>& pads, uint64_t now_ns)
+{
+    // While open: d-pad or left stick moves (repeating every 120 ms after 350 ms held), A
+    // changes the value (a binding row: waits for a key), X unbinds, bumpers change the page,
+    // B closes (or stops waiting for a key).
+    using Port::PcSettings::Nav;
+    int direction = 0; // 1 up, 2 down, 3 left, 4 right
+    for (uint32_t user = 0; user < kUsers; user++)
+    {
+        const uint16_t now = pads[user].buttons, pressed = now & ~m_settings_buttons[user];
+        m_settings_buttons[user] = now;
+        if (!Port::PcSettings::IsOpen())
+            continue;
+        if (pressed & kB)
+            Port::PcSettings::Navigate(Nav::Back);
+        if (Port::PcSettings::Capturing())
+            continue;
+        if (pressed & kA)
+            Port::PcSettings::Navigate(Nav::Accept);
+        if (pressed & kX)
+            Port::PcSettings::Navigate(Nav::Clear);
+        if (pressed & kLeftShoulder)
+            Port::PcSettings::Navigate(Nav::PrevPage);
+        if (pressed & kRightShoulder)
+            Port::PcSettings::Navigate(Nav::NextPage);
+        if ((now & kUp) != 0 || pads[user].thumb_ly > 16000)
+            direction = 1;
+        else if ((now & kDown) != 0 || pads[user].thumb_ly < -16000)
+            direction = 2;
+        else if ((now & kLeft) != 0 || pads[user].thumb_lx < -16000)
+            direction = 3;
+        else if ((now & kRight) != 0 || pads[user].thumb_lx > 16000)
+            direction = 4;
+    }
+    if (!Port::PcSettings::IsOpen() || Port::PcSettings::Capturing() || direction == 0)
+    {
+        m_settings_direction = 0;
+        return;
+    }
+    constexpr Nav kNav[5] = {Nav::Up, Nav::Up, Nav::Down, Nav::Left, Nav::Right};
+    if (direction != m_settings_direction)
+    {
+        Port::PcSettings::Navigate(kNav[direction]);
+        m_settings_direction = direction;
+        m_settings_repeat_ns = now_ns + 350'000'000ull;
+    }
+    else if (now_ns >= m_settings_repeat_ns)
+    {
+        Port::PcSettings::Navigate(kNav[direction]);
+        m_settings_repeat_ns = now_ns + 120'000'000ull;
+    }
+}
+
 void HostInput::UpdateAchievementList(const std::array<Kernel::PadState, kUsers>& pads, uint64_t now_ns)
 {
     // Back + left stick click opens or closes it; while open: d-pad or left stick up / down
@@ -567,7 +703,7 @@ void HostInput::UpdateAchievementList(const std::array<Kernel::PadState, kUsers>
         const uint16_t pressed = now & ~before;
         m_list_buttons[user] = now;
         const uint16_t combo = kBack | kLeftThumb;
-        if ((now & combo) == combo && (before & combo) != combo && !Port::Photo::Active())
+        if ((now & combo) == combo && (before & combo) != combo && !Port::Photo::Active() && !Port::PcSettings::IsOpen())
         {
             Port::AchievementList::RequestToggle();
             continue;
@@ -752,6 +888,17 @@ namespace
             return b.adaptive_triggers ? "on" : "off";
         else if (_stricmp(name, "ButtonPrompts") == 0)
             return b.prompts == Bindings::Prompts::Auto ? "auto" : b.prompts == Bindings::Prompts::Xbox ? "xbox" : "playstation";
+        else if (_stricmp(name, "MouseAim") == 0)
+            return b.mouse_aim_direct ? "direct" : "stick";
+        else
+            // A control's inputs, as its line lists them; "none" when unbound (never "", which
+            // means "not kept here").
+            for (size_t c = 0; c < size_t(Control::Count); c++)
+                if (_stricmp(name, ControlName(Control(c))) == 0)
+                {
+                    const std::string text = BindingText(b, Control(c));
+                    return text.empty() ? "none" : text;
+                }
         return s;
     }
 }
@@ -767,7 +914,7 @@ bool HostInput::SetSetting(const char* name, const std::string& value)
         return false;
     // Written to the file and the whole file read again, so the value is checked as at start-up.
     const std::string before = OptionText(m_owned, name);
-    if (!Port::WriteIniValue(m_bindings_path, name, value))
+    if (!Port::WriteIniValue(m_bindings_path, name, _stricmp(value.c_str(), "none") == 0 ? std::string() : value))
         return false;
     Bindings b = LoadBindings(m_bindings_path);
     const bool ok = OptionText(b, name) != before || value == before;

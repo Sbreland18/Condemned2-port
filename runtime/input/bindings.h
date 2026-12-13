@@ -56,3 +56,10 @@ struct Bindings
 // default inputs). Writes the default file if `path` does not exist. Problems are logged and
 // the line is skipped.
 Bindings LoadBindings(const std::string& path);
+
+// For the PC Settings > Controls page: a control's name as bindings.ini writes it ("LB",
+// "MoveForward"), an input's name ("E", "Left Shift", "Mouse Left"), and a control's inputs as
+// its bindings.ini line lists them ("E, Return"; "" when unbound).
+const char* ControlName(Control control);
+std::string InputName(const Binding& binding);
+std::string BindingText(const Bindings& bindings, Control control);

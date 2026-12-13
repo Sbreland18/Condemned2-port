@@ -84,3 +84,18 @@ private:
     const AchievementPopup& m_popup;
     int m_first = 0; // first row shown
 };
+
+// PC Settings (runtime/kernel/pc_settings.h), drawn like the achievement list: a page strip,
+// one row per setting with its value between arrows (binding rows: two input slots), the
+// selected row's description, the last change and the keys at the foot.
+class PcSettingsPanel final : public OverlayPanel
+{
+public:
+    explicit PcSettingsPanel(const AchievementPopup& popup) : m_popup(popup) {}
+    bool Wanted(uint64_t now_ns) override;
+    void Build(uint64_t now_ns) override;
+
+private:
+    const AchievementPopup& m_popup;
+    int m_first = 0, m_page = -1;
+};

@@ -1,0 +1,19 @@
+#pragma once
+// In-memory edits to the game's Scaleform menus, shared by the hooks in multiplayer_menu.cpp
+// (the archive reader sub_82214CD8 and the movie text translator sub_821C3C58, which can each
+// be hooked once): every menu patch gets each decompressed chunk and each text key.
+
+#include <cstdint>
+
+namespace MenuPatches
+{
+    // Pause menu (patches/pause_menu.cpp): edit a decompressed archive chunk in place.
+    void PauseMenuChunk(uint8_t* data, uint32_t length);
+    // Pause menu: the game's text key to translate instead of `key` (a guest string), or nullptr.
+    const char* PauseMenuKey(const uint8_t* key);
+    // patches/pc_settings_menu.cpp: the text for a movie text key the PC Settings row replaces
+    // ("#IDS_Device", "#IDS_Device_TOOLTIP"), or nullptr.
+    const char* PcSettingsText(const uint8_t* key);
+    // patches/pc_settings_menu.cpp: keep the Options menu's PC Settings row in game.
+    void PcSettingsChunk(uint8_t* data, uint32_t length);
+}

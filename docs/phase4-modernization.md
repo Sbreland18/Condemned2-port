@@ -112,7 +112,7 @@ centred 16:9 stage, pillarboxed.
   above and below.
 - 21:9 menus and HUD: "Widescreen: Scaleform movie 418A8154 clipped to its stage 208,0 1280 x 720
   (sub_822355C0)"; the "00" counters are gone; the legal screen, Video Options, main menu and level
-  select (125�150 s) and the tutorial pop-up are drawn as before, centred.
+  select (125–150 s) and the tutorial pop-up are drawn as before, centred.
 - 16:9: unchanged picture; the only new log lines are the tile-clear and resolve-copy notes (the
   16:9 post chain also fetches 80 of a 96 pitch, now sampled correctly).
 - Builds: 0 warnings on main and host; ctest passes on both.
@@ -201,7 +201,7 @@ accepted and ignored in old `graphics.ini` files.
 - `MotionBlur = off` alone (`build\p34`): the frame loses the two after-image passes
   (9E7BD2234A2A3B6B, FE0676FB98502008); the composite that reads the velocity buffer
   (588AB6418675A652) still runs, and the picture is not darker (mean 22.0 / 23.6 on / off on
-  slightly different views). (Correction: the right-stick input at 192�194 s came before the
+  slightly different views). (Correction: the right-stick input at 192–194 s came before the
   player has control, so those frames were still; the blur itself was not compared on screen.)
 - A first version set `MotionBlur_Enable` to 0: that also leaves out the composite and three
   more passes (128B620693DC07F3, 588AB6418675A652, A4FF4CF49A3FD68F). The blur strength
@@ -497,3 +497,135 @@ replay; scratch folders under `build\p43\*`):
 - The HDR calibration page (paper white, peak, black point with test marks) belongs to the
   in-game PC Settings menu (milestone 8). Until then the levels are set in `graphics.ini`.
 - While paused the window shows the last frame; the picture is not redrawn.
+
+## Milestone 8a: Achievements in the pause menu
+
+**What it does.** This was the owner's request. With `AchievementsInPauseMenu = on` (the
+default), the pause menu's Game Paused page has an **Achievements** row below Quit to Main Menu.
+- Its tooltip is the game's own "View achievement information".
+- A on the row opens the achievement list, restyled in the pause menu's blood red.
+- F4, Escape, B, right click or the mouse's back button close the list. The pause menu is then
+  still open, with the cursor on Achievements.
+- `off` gives the menu as on the Xbox 360.
+
+The main menu needs no new entry: the game's own **Extras > Achievements** screen reads the
+port's achievement store through `XamUserCreateAchievementEnumerator` (milestone 5). With two
+test unlocks it shows "40/1000 Gamerscore".
+
+**How** (`patches/pause_menu.cpp`; its header quotes the code). No game file is changed on disk.
+- The pause menu (AS2 class `CPauseMenu`) was built for four platforms
+  (`Player.SetUIPlatform`: 0 Linux, 1 PC, 2 Xbox 360, 3 PS3). On a PC it has one more row,
+  `exit_txf` ("#IDS_EXIT"), which calls the native `Global.Exit`. Its layout, Up / Down, A and
+  tooltips all follow `pauseMenuMode` (`SP_ALIVE_PC` …), so the PC row is complete in the game's
+  own code.
+- **Edit 1, the rows.** In `CPauseMenu.Init`, the four platform tests (`Push 1` before
+  `Equals2`) compare with 2 instead, so the Xbox 360 build takes the PC rows. The edits keep the
+  code's size and are made only when the 1,016-byte stretch hashes to the owner's copy.
+- **Edit 2, the text.** The three `exit_txf` fields' text `<b>#IDS_EXIT</b>` becomes
+  `#IDS_ACHV`, and the tooltip key "#IDS_EXIT_TOOLTIP" in CPauseMenu's constant pool becomes
+  "#IDS_ACHV_TOOLTIP". Both are matched by their full text, which no other field has. The
+  movie-text translator (`sub_821C3C58`) answers these keys with the game's own
+  "#IDS_ACHIEVEMENTS" and "#IDS_ACHIEVEMENTS_TOOLTIP", so the row is in the player's language.
+- **Edit 3, the action.** `Global.Exit` (`sub_822F2F40`, registered as "Global.Exit" by
+  `sub_822F3CB0`) opens the list instead of ending the game, but only once edit 1 is in.
+- The edits are made where the archive reader hands out a decompressed chunk (`sub_82214CD8`).
+  That hook and the translator hook are shared with the multiplayer menu patch
+  (`patches/menu_patches.h`).
+- New runner option for scripted checks: `--host-key NAME@S` hands the host input a key press
+  (for example Escape) as the keyboard would. `--press` and `--replay-input` drive the title's
+  pads instead, which the open list hides from the title.
+
+**Verified** (RTX 5090, D3D12, 16:9, scratch folders `build\p44\ach*`; replay `walk2` into Rock
+Bottom, then B (dismiss the tip), Start, Down ×5, A, then `--host-key Escape`, then Up):
+- Log: "Pause menu: CPauseMenu.Init takes the PC rows (4 platform tests)" and "Achievements row
+  text in 3 field(s), tooltip in 1 place(s)".
+- The menu shows Resume Game, Restart from Last Save Point, Restart Mission, Options, Quit to Main
+  Menu, Achievements. Down moves through all six. On Achievements the tooltip reads "View
+  achievement information".
+- A: "Pause menu: Achievements chosen; opening the achievement list", then "Achievement list:
+  open (world frozen)". The list shows "2 / 38 EARNED 40 / 1000 G (625 G OFFLINE)".
+- Escape: "Achievement list: closed". The pause menu is back with the cursor on Achievements, and
+  Up then moves it to Quit to Main Menu.
+- Off (`build\p44\achoff`): the Xbox 360 menu (five rows) and no "Pause menu" lines.
+- Main menu: Extras > Achievements lists the game's 38 entries with "40/1000 Gamerscore".
+- Builds: 0 warnings. ctest passes on both builds.
+
+**Limits:**
+- The row text comes from the game's string table. The list itself is the port's overlay, in
+  English: it is the same list F4 opens, restyled to match the menu.
+- On the game's own Extras > Achievements screen, the noisy rectangle from the open item in
+  Phase 3 covers the top of the list.
+- The Fight Club pause menu also gets the row, through the same Init tests; it was not opened in
+  a Fight Club.
+
+## Milestone 8b: PC Settings in the Options menu, with a Controls page
+
+**What it does.** With `PcSettingsInOptions = on` (the default), the game's Options menu has a
+**PC Settings** row, both in the main menu and in game. It sits in the row the Xbox 360 used to
+choose a storage device. It opens the port's settings page, styled like the achievement list.
+The page has six tabs:
+
+| Tab | Settings |
+|---|---|
+| Display | Aspect ratio, borderless, VSync, unlocked frame rate, frame rate limit, pause when unfocused, background frame rate, performance overlay; HDR10, paper white, peak brightness, black level |
+| Graphics | Graphics API, upscaler, upscaler mode, dynamic resolution, low latency, frame generation |
+| Effects | Head bob, camera shake, motion blur, bloom, depth of field, letterbox; colour filter, subtitle size, Photo Mode |
+| Audio | Volume, dynamic range, mute when unfocused |
+| Controls | Mouse aim, mouse sensitivity, invert look, gyro aim and sensitivity, adaptive triggers, button prompts; and every keyboard and mouse binding |
+| Achievements | Pop-ups, pop-up position, unlock sound, the pause-menu entry, this entry |
+
+- Each change is saved at once to graphics.ini, bindings.ini or audio.ini, through the same
+  checks as at start-up. The foot of the page says where it was saved.
+- Settings the game reads only at start are marked "NEXT START".
+- Each binding has two input slots. Enter, A or a click waits for the new key or mouse button
+  (Escape or B cancels). Backspace or X unbinds. Left and Right pick the slot.
+- Controls on the page:
+  - Keyboard: arrows, Enter, Q / E or Tab for tabs, Escape to close.
+  - Gamepad: d-pad or stick, A, X, LB / RB, B.
+  - Mouse: wheel, left click to change, right click to close.
+- While the page is open, the world is frozen and the game sees idle pads, as with the
+  achievement list. Closing it returns to the Options menu with the cursor still on PC Settings.
+- The ray-tracing settings and presets are left out until Phase 5 re-derives the light capture
+  (they stay off by default, CLAUDE.md §2).
+
+**How:**
+- `runtime/kernel/pc_settings.*` holds the rows and the state.
+- `runtime/gpu/achievement_popup.cpp` draws the page (`PcSettingsPanel`).
+- `runtime/input/host_input.cpp` handles its input.
+- `Port::GetConfigValue` gives each graphics.ini setting as its accepted line wrote it.
+- HostInput's settings now include the bindings (`ControlName`, `BindingText` in bindings.h) and
+  MouseAim.
+- `patches/pc_settings_menu.cpp` (its header quotes the code) makes three changes:
+  - **Action.** `Global.PromptDeviceSelection` (`sub_822F3548`; registered by `sub_822F3CB0`
+    with the name at 0x82015478 and handler `0x822F0000 + 13640`) opens the page instead of the
+    device selector. The options class calls it only from its Device row.
+  - **Label.** The movie text translator answers "#IDS_Device" with "PC Settings" and
+    "#IDS_Device_TOOLTIP" with a tooltip. Both are in English: the game's string table has no
+    such text.
+  - **In game.** The options class's Init takes the PS3's three rows when `player` is defined,
+    that is, in a level. Its test `A: Not; If -> four_rows` becomes `A: Pop; Jump -> four_rows`
+    (same size). The edit is made only where the whole 43-byte test matches the owner's copy,
+    which is three places in common.bndl (the options, pause and main-menu movies' copies of the
+    class).
+
+**Verified** (RTX 5090, D3D12, 16:9, `build\p44\pcs`). Replay into Rock Bottom, Start, Down ×3,
+A (Options), Down ×3, A; then `--host-key` Down, Down, Right, E ×4, Down ×7, Return, I, Escape:
+- At load, "the Options menu keeps its PC Settings row in game (3 place(s))". The in-game Options
+  menu lists Audio Options, Video Options, Controls and PC Settings.
+- A on PC Settings: "chosen in the Options menu; opening the page", then "open (world frozen)".
+- Right on VSync: "VSync = off (saved)", and graphics.ini has `VSync = off`. The foot reads
+  "VSync: Off, saved to graphics.ini".
+- On the Controls tab, Return on Move forward shows "PRESS A KEY". I then gives
+  "MoveForward = I (saved)", and bindings.ini has `MoveForward = I`.
+- Escape: "PC Settings: closed". The Options menu is back with the cursor on PC Settings.
+- Off (`build\p44\pcsoff`): the in-game Options menu has its three Xbox 360 rows and no
+  "PC Settings" lines in the log.
+- Builds: 0 warnings on both trees. ctest passes on both builds.
+
+**Limits:**
+- The row's text and the page are in English.
+- The mouse does not point at rows. The wheel moves the selection and a click changes the
+  selected row.
+- Binding conflicts are not flagged: two controls can share a key, as in bindings.ini.
+- Frame generation offers every choice. A choice the GPU cannot do falls back, and the fallback
+  is logged (milestone 6c).

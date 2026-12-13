@@ -5,6 +5,7 @@
 #include "achievement_list.h"
 #include "achievements.h"
 #include "log.h"
+#include "pc_settings.h"
 #include "port_config.h"
 
 #include <SDL3/SDL.h>
@@ -30,6 +31,9 @@ namespace
     }
     constexpr uint32_t kCharcoalDark = 0x0D0F10, kCharcoal = 0x181B1D, kSlate = 0x2A2F33, kCyan = 0x6FA3B0,
                        kAmber = 0xC88A32, kPaper = 0xD9D5CB, kAsh = 0x8C918F;
+    // The list follows Condemned 2's pause menu, from which it opens: blood red over a dark
+    // red-black backdrop, light grey text (the menu's #CCCCCC).
+    constexpr uint32_t kBlood = 0xB3261E, kMenuRed = 0x2A0B0A, kMenuBlack = 0x0E0605;
 
     double Seconds(uint64_t ns)
     {
@@ -325,8 +329,8 @@ void AchievementList::Build(uint64_t now_ns)
     const float h = std::min(io.DisplaySize.y * 0.86f, 900.0f * scale);
     const float w = std::min(io.DisplaySize.x * 0.9f, 1100.0f * scale);
     const ImVec2 p0((io.DisplaySize.x - w) * 0.5f, (io.DisplaySize.y - h) * 0.5f), p1(p0.x + w, p0.y + h);
-    dl->AddRectFilledMultiColor(p0, p1, Rgb(kCharcoal, 0.97f), Rgb(kCharcoal, 0.97f), Rgb(kCharcoalDark, 0.98f),
-                                Rgb(kCharcoalDark, 0.98f));
+    dl->AddRectFilledMultiColor(p0, p1, Rgb(kMenuRed, 0.97f), Rgb(kMenuRed, 0.97f), Rgb(kMenuBlack, 0.98f),
+                                Rgb(kMenuBlack, 0.98f));
     dl->PushClipRect(p0, p1, true);
     for (float sy = p0.y; sy < p1.y; sy += 3.0f * scale)
         dl->AddLine(ImVec2(p0.x, sy), ImVec2(p1.x, sy), IM_COL32(255, 255, 255, 6), 1.0f);
@@ -347,14 +351,14 @@ void AchievementList::Build(uint64_t now_ns)
         // Where else it opens from, so the shortcut is learnt.
         const char* hint = "OPEN ANY TIME: F4  /  BACK + L3";
         const ImVec2 hs = mono->CalcTextSizeA(14.0f * scale, FLT_MAX, 0, hint);
-        dl->AddText(mono, 14.0f * scale, ImVec2(p1.x - m - hs.x, y), Rgb(kCyan, 0.85f), hint);
+        dl->AddText(mono, 14.0f * scale, ImVec2(p1.x - m - hs.x, y), Rgb(kBlood, 0.85f), hint);
     }
     y += 24.0f * scale;
     const char* tab = "ACHIEVEMENTS";
     const float tab_size = 30.0f * scale;
     const ImVec2 ts = display->CalcTextSizeA(tab_size, FLT_MAX, 0, tab);
     dl->AddText(display, tab_size, ImVec2(p0.x + m, y), Rgb(kPaper, 1), tab);
-    dl->AddLine(ImVec2(p0.x + m, y + ts.y + 4 * scale), ImVec2(p0.x + m + ts.x, y + ts.y + 4 * scale), Rgb(kCyan, 1),
+    dl->AddLine(ImVec2(p0.x + m, y + ts.y + 4 * scale), ImVec2(p0.x + m + ts.x, y + ts.y + 4 * scale), Rgb(kBlood, 1),
                 2.0f * scale);
     size_t earned = 0;
     for (const Achievements::Info& a : list)
@@ -392,8 +396,8 @@ void AchievementList::Build(uint64_t now_ns)
         const ImVec2 r0(p0.x + m, y + float(i - m_first) * row_h), r1(p1.x - m, r0.y + row_h - 6.0f * scale);
         if (i == selected)
         {
-            dl->AddRectFilled(r0, r1, Rgb(kCyan, 0.10f));
-            dl->AddRect(r0, r1, Rgb(kCyan, 0.8f), 0, 0, 1.0f * scale);
+            dl->AddRectFilled(r0, r1, Rgb(kBlood, 0.10f));
+            dl->AddRect(r0, r1, Rgb(kBlood, 0.8f), 0, 0, 1.0f * scale);
         }
         const ImVec2 i0(r0.x + 8 * scale, r0.y + (r1.y - r0.y - icon) * 0.5f), i1(i0.x + icon, i0.y + icon);
         if (const AchievementPopup::Icon ic = m_popup.IconFor(a.id); ic.valid && m_popup.Atlas() != nullptr)
@@ -425,7 +429,7 @@ void AchievementList::Build(uint64_t now_ns)
             std::strftime(stamp, sizeof(stamp), "EARNED %Y-%m-%d %H:%M", &tm);
         }
         const ImVec2 st = mono->CalcTextSizeA(13.0f * scale, FLT_MAX, 0, stamp);
-        dl->AddText(mono, 13.0f * scale, ImVec2(r1.x - 10 * scale - st.x, r0.y + 42 * scale), Rgb(got ? kCyan : kAsh, 0.9f), stamp);
+        dl->AddText(mono, 13.0f * scale, ImVec2(r1.x - 10 * scale - st.x, r0.y + 42 * scale), Rgb(got ? 0xCCCCCC : kAsh, 0.9f), stamp);
         const float text_right = r1.x - 20 * scale - std::max(ss.x, st.x);
         dl->PushClipRect(ImVec2(tx, r0.y), ImVec2(text_right, r1.y), true);
         dl->AddText(display, 22.0f * scale, ImVec2(tx, r0.y + 10 * scale), Rgb(kPaper, got ? 1.0f : 0.6f), a.name.c_str());
@@ -444,10 +448,174 @@ void AchievementList::Build(uint64_t now_ns)
         const float bar0 = top + (bottom - top) * float(m_first) / float(count);
         const float bar1 = top + (bottom - top) * float(m_first + visible) / float(count);
         dl->AddRectFilled(ImVec2(p1.x - m * 0.5f - 2 * scale, top), ImVec2(p1.x - m * 0.5f + 2 * scale, bottom), Rgb(kSlate, 1));
-        dl->AddRectFilled(ImVec2(p1.x - m * 0.5f - 2 * scale, bar0), ImVec2(p1.x - m * 0.5f + 2 * scale, bar1), Rgb(kCyan, 0.9f));
+        dl->AddRectFilled(ImVec2(p1.x - m * 0.5f - 2 * scale, bar0), ImVec2(p1.x - m * 0.5f + 2 * scale, bar1), Rgb(kBlood, 0.9f));
     }
     dl->AddText(mono, 13.0f * scale, ImVec2(p0.x + m, p1.y - footer + 8 * scale), Rgb(kAsh, 0.9f),
                 "UP/DOWN  D-PAD  WHEEL: SELECT    PGUP/PGDN  LB/RB: PAGE    F4  ESC  B  RIGHT CLICK: CLOSE");
     dl->PopClipRect();
-    dl->AddRect(p0, p1, Rgb(kCyan, 0.45f), 2.0f * scale, 0, 1.0f * scale);
+    dl->AddRect(p0, p1, Rgb(kBlood, 0.45f), 2.0f * scale, 0, 1.0f * scale);
+}
+
+bool PcSettingsPanel::Wanted(uint64_t now_ns)
+{
+    (void)now_ns;
+    return Port::PcSettings::IsOpen();
+}
+
+// PC Settings (runtime/kernel/pc_settings.h), in the same panel as the achievement list: the
+// pause menu's red over a red-black backdrop, a page strip, one row per setting with its value
+// between arrows, the selected row's description and the last change at the foot.
+void PcSettingsPanel::Build(uint64_t now_ns)
+{
+    const Port::PcSettings::View v = Port::PcSettings::Snapshot();
+    const ImGuiIO& io = ImGui::GetIO();
+    const float scale = std::max(0.85f, io.DisplaySize.y / 1080.0f);
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImFont* display = m_popup.DisplayFont() != nullptr ? m_popup.DisplayFont() : ImGui::GetFont();
+    ImFont* mono = m_popup.MonoFont() != nullptr ? m_popup.MonoFont() : ImGui::GetFont();
+
+    dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 160));
+    const float h = std::min(io.DisplaySize.y * 0.88f, 920.0f * scale);
+    const float w = std::min(io.DisplaySize.x * 0.9f, 1200.0f * scale);
+    const ImVec2 p0((io.DisplaySize.x - w) * 0.5f, (io.DisplaySize.y - h) * 0.5f), p1(p0.x + w, p0.y + h);
+    dl->AddRectFilledMultiColor(p0, p1, Rgb(kMenuRed, 0.97f), Rgb(kMenuRed, 0.97f), Rgb(kMenuBlack, 0.98f), Rgb(kMenuBlack, 0.98f));
+    dl->PushClipRect(p0, p1, true);
+    for (float sy = p0.y; sy < p1.y; sy += 3.0f * scale)
+        dl->AddLine(ImVec2(p0.x, sy), ImVec2(p1.x, sy), IM_COL32(255, 255, 255, 6), 1.0f);
+    const uint32_t frame = uint32_t(now_ns / 41'000'000ull);
+    for (int i = 0; i < int(w * h / (900.0f * scale * scale)); i++)
+    {
+        const uint32_t hh = Hash(uint32_t(i) * 2654435761u ^ frame * 40503u);
+        const float gx = p0.x + float(hh & 0xFFFF) / 65535.0f * w, gy = p0.y + float(hh >> 16) / 65535.0f * h;
+        dl->AddRectFilled(ImVec2(gx, gy), ImVec2(gx + scale, gy + scale),
+                          (hh & 0x100) != 0 ? IM_COL32(255, 255, 255, 14) : IM_COL32(0, 0, 0, 36));
+    }
+
+    // Header and page strip.
+    const float m = 28.0f * scale;
+    float y = p0.y + m;
+    dl->AddText(mono, 14.0f * scale, ImVec2(p0.x + m, y), Rgb(kAsh, 1), "CONDEMNED 2 // PC PORT");
+    {
+        const char* hint = "SAVED AS YOU CHANGE THEM";
+        const ImVec2 hs = mono->CalcTextSizeA(14.0f * scale, FLT_MAX, 0, hint);
+        dl->AddText(mono, 14.0f * scale, ImVec2(p1.x - m - hs.x, y), Rgb(kBlood, 0.85f), hint);
+    }
+    y += 24.0f * scale;
+    const float title_size = 30.0f * scale;
+    const ImVec2 ts = display->CalcTextSizeA(title_size, FLT_MAX, 0, "PC SETTINGS");
+    dl->AddText(display, title_size, ImVec2(p0.x + m, y), Rgb(kPaper, 1), "PC SETTINGS");
+    y += ts.y + 12.0f * scale;
+    {
+        float x = p0.x + m;
+        const float tab_size = 21.0f * scale;
+        for (size_t i = 0; i < v.pages.size(); i++)
+        {
+            const ImVec2 s = display->CalcTextSizeA(tab_size, FLT_MAX, 0, v.pages[i].c_str());
+            const bool on = int(i) == v.page;
+            if (on)
+            {
+                dl->AddRectFilled(ImVec2(x - 10 * scale, y - 4 * scale), ImVec2(x + s.x + 10 * scale, y + s.y + 4 * scale),
+                                  Rgb(kBlood, 0.35f));
+                dl->AddLine(ImVec2(x - 10 * scale, y + s.y + 4 * scale), ImVec2(x + s.x + 10 * scale, y + s.y + 4 * scale),
+                            Rgb(kBlood, 1), 2.0f * scale);
+            }
+            dl->AddText(display, tab_size, ImVec2(x, y), on ? Rgb(kPaper, 1) : Rgb(0xCCCCCC, 0.6f), v.pages[i].c_str());
+            x += s.x + 34.0f * scale;
+        }
+        const char* keys = "Q / E  LB / RB";
+        const ImVec2 ks = mono->CalcTextSizeA(13.0f * scale, FLT_MAX, 0, keys);
+        dl->AddText(mono, 13.0f * scale, ImVec2(p1.x - m - ks.x, y + 6 * scale), Rgb(kAsh, 0.9f), keys);
+        y += 21.0f * scale + 18.0f * scale;
+    }
+    dl->AddLine(ImVec2(p0.x + m, y), ImVec2(p1.x - m, y), Rgb(kSlate, 1), 1.0f * scale);
+    y += 8.0f * scale;
+
+    // Rows.
+    const float footer = 96.0f * scale;
+    const float row_h = 40.0f * scale;
+    const int count = int(v.rows.size());
+    const int visible = std::max(1, int((p1.y - footer - y) / row_h));
+    if (v.page != m_page)
+        m_first = 0, m_page = v.page;
+    if (v.selected < m_first + 1)
+        m_first = std::max(0, v.selected - 1); // keep a section title above its first row in view
+    if (v.selected >= m_first + visible)
+        m_first = v.selected - visible + 1;
+    m_first = std::clamp(m_first, 0, std::max(0, count - visible));
+    const float label_size = 22.0f * scale, value_size = 21.0f * scale;
+    const float value_x = p0.x + w * 0.52f, value_w = p1.x - m - 14.0f * scale - value_x;
+    for (int i = m_first; i < std::min(count, m_first + visible); i++)
+    {
+        const Port::PcSettings::RowView& r = v.rows[size_t(i)];
+        const ImVec2 r0(p0.x + m, y + float(i - m_first) * row_h), r1(p1.x - m - 14.0f * scale, r0.y + row_h - 4.0f * scale);
+        const float ty = r0.y + (r1.y - r0.y - label_size) * 0.5f;
+        if (r.header)
+        {
+            dl->AddText(mono, 15.0f * scale, ImVec2(r0.x, r1.y - 20.0f * scale), Rgb(kBlood, 1), r.label.c_str());
+            dl->AddLine(ImVec2(r0.x, r1.y), ImVec2(r1.x, r1.y), Rgb(kBlood, 0.4f), 1.0f * scale);
+            continue;
+        }
+        const bool selected = i == v.selected;
+        if (selected)
+        {
+            dl->AddRectFilled(r0, r1, Rgb(kBlood, 0.14f));
+            dl->AddRectFilled(r0, ImVec2(r0.x + 4.0f * scale, r1.y), Rgb(kBlood, 1));
+        }
+        dl->AddText(display, label_size, ImVec2(r0.x + 16.0f * scale, ty), Rgb(selected ? 0xFFFFFF : 0xCCCCCC, 1), r.label.c_str());
+        if (r.restart)
+        {
+            const float lx = r0.x + 16.0f * scale + display->CalcTextSizeA(label_size, FLT_MAX, 0, r.label.c_str()).x + 10.0f * scale;
+            dl->AddText(mono, 12.0f * scale, ImVec2(lx, ty + 6.0f * scale), Rgb(kAsh, 0.8f), "NEXT START");
+        }
+        if (r.binding)
+        {
+            // Two input slots; the selected one framed (blinking while waiting for a key).
+            const float slot_w = value_w * 0.5f - 6.0f * scale;
+            for (int s = 0; s < 2; s++)
+            {
+                const ImVec2 s0(value_x + float(s) * (slot_w + 12.0f * scale), r0.y + 5.0f * scale), s1(s0.x + slot_w, r1.y - 5.0f * scale);
+                const std::string& text = s == 0 ? r.value : r.value2;
+                const bool here = selected && v.slot == s;
+                const bool waiting = here && v.capturing;
+                dl->AddRectFilled(s0, s1, IM_COL32(0, 0, 0, 90));
+                if (here && (!waiting || (now_ns / 400'000'000ull) % 2 == 0))
+                    dl->AddRect(s0, s1, Rgb(kBlood, 1), 0, 0, 1.5f * scale);
+                const char* shown = waiting ? "PRESS A KEY" : text.empty() ? "-" : text.c_str();
+                const ImVec2 vs = display->CalcTextSizeA(value_size * 0.9f, FLT_MAX, 0, shown);
+                dl->AddText(display, value_size * 0.9f, ImVec2(s0.x + (slot_w - vs.x) * 0.5f, s0.y + (s1.y - s0.y - vs.y) * 0.5f),
+                            waiting ? Rgb(kAmber, 1) : Rgb(text.empty() ? kAsh : kPaper, 1), shown);
+            }
+            continue;
+        }
+        const ImVec2 vs = display->CalcTextSizeA(value_size, FLT_MAX, 0, r.value.c_str());
+        const float cx = value_x + value_w * 0.5f;
+        dl->AddText(display, value_size, ImVec2(cx - vs.x * 0.5f, ty), Rgb(selected ? kPaper : 0xCCCCCC, 1), r.value.c_str());
+        if (selected && r.can_change)
+        {
+            const float ay = r0.y + (r1.y - r0.y) * 0.5f, a = 7.0f * scale;
+            const float lx = value_x + 8.0f * scale, rx = value_x + value_w - 8.0f * scale;
+            dl->AddTriangleFilled(ImVec2(lx, ay), ImVec2(lx + a, ay - a), ImVec2(lx + a, ay + a), Rgb(kBlood, 1));
+            dl->AddTriangleFilled(ImVec2(rx, ay), ImVec2(rx - a, ay - a), ImVec2(rx - a, ay + a), Rgb(kBlood, 1));
+        }
+    }
+    if (count > visible)
+    {
+        const float top = y, bottom = y + float(visible) * row_h;
+        const float bar0 = top + (bottom - top) * float(m_first) / float(count);
+        const float bar1 = top + (bottom - top) * float(m_first + visible) / float(count);
+        dl->AddRectFilled(ImVec2(p1.x - m * 0.5f - 2 * scale, top), ImVec2(p1.x - m * 0.5f + 2 * scale, bottom), Rgb(kSlate, 1));
+        dl->AddRectFilled(ImVec2(p1.x - m * 0.5f - 2 * scale, bar0), ImVec2(p1.x - m * 0.5f + 2 * scale, bar1), Rgb(kBlood, 0.9f));
+    }
+
+    // Footer: description, last change, keys.
+    const float fy = p1.y - footer;
+    dl->AddLine(ImVec2(p0.x + m, fy), ImVec2(p1.x - m, fy), Rgb(kSlate, 1), 1.0f * scale);
+    dl->AddText(mono, 15.0f * scale, ImVec2(p0.x + m, fy + 10.0f * scale), Rgb(0xCCCCCC, 1), v.help.c_str(), nullptr, w - 2 * m);
+    if (!v.status.empty())
+        dl->AddText(mono, 14.0f * scale, ImVec2(p0.x + m, fy + 50.0f * scale), Rgb(kAmber, 1), v.status.c_str());
+    dl->AddText(mono, 13.0f * scale, ImVec2(p0.x + m, p1.y - 22.0f * scale), Rgb(kAsh, 0.9f),
+                v.capturing ? "PRESS THE KEY OR MOUSE BUTTON    ESC  B: CANCEL"
+                            : "UP/DOWN: SELECT    LEFT/RIGHT  ENTER  A  CLICK: CHANGE    BACKSPACE  X: UNBIND    ESC  B  RIGHT CLICK: CLOSE");
+    dl->PopClipRect();
+    dl->AddRect(p0, p1, Rgb(kBlood, 0.45f), 2.0f * scale, 0, 1.0f * scale);
 }
