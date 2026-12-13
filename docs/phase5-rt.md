@@ -250,3 +250,42 @@ ReSTIR DI is not added: Rock Bottom has 2–3 dynamic lights per frame, too few 
 - Path tracing replaces GI only: the baked light maps stay the base lighting, and the bounces
   carry only the dynamic lights.
 - So in Rock Bottom the change is small: mean luminance 25.0 → 25.7.
+
+## Milestone 7: Denoisers (NRD, DLSS Ray Reconstruction, FSR Ray Regeneration)
+
+**What it does.** This milestone reuses the Condemned port's denoiser code:
+- NRD ReBLUR denoises GI and path tracing (diffuse and specular);
+- SIGMA denoises soft shadows;
+- DLSS Ray Reconstruction replaces them when `Upscaler = dlss` and `RtRayReconstruction = on`,
+  fed albedo, normal/roughness and hit-distance guides with no blur before it;
+- FSR Ray Regeneration serves `Upscaler = fsr` on RX 9000.
+
+**Fix: white haze with an upscaler at native resolution.**
+- Condemned 2 keeps its glow mask in the scene colour's alpha. The upscalers write their own
+  alpha, so after copying the upscaled colour back, `UpscaleScene` restores the alpha from its
+  input.
+- At native resolution (DLAA, FSR or XeSS native AA), the input *is* the scene texture. The copy
+  had already overwritten the alpha with the upscaler's, and the whole picture bloomed white
+  (seen with DLSS RR at native).
+- The scene is now copied before it is overwritten, and the alpha is restored from that copy.
+- This path is the same with ray tracing off, so plain native AA was probably affected since the
+  Phase 4 alpha fix.
+
+**Verified** (RTX 5090, 1280x720, `walk2.txt`, path tracing plus shadows):
+
+| Run | fps | 1% low | GPU ms |
+|---|---|---|---|
+| NRD, native (`build\p52\rr_off`) | 158.4 | 121.9 | 3.40 |
+| DLSS RR, Quality: 853x480 → 1280x720 (`build\p52\rr`) | 148.9 | 112.4 | 2.73 |
+| DLSS RR, DLAA after the fix (`build\p52\dlaa3`) | 150.3 | 105.0 | 3.64 |
+
+- RR's DLAA frames at 170, 176, 182 and 185 s have the raster frame's look, with no haze.
+- DLSS, FSR 3.1.6 and XeSS at native without ray tracing (`build\p52\nat_*`) all draw the
+  normal frame.
+- The first level frame is not upscaled under RR, because there are no GI guides yet; this is
+  logged once.
+
+**Limits.**
+- RR at Quality is visibly softer than native: brick detail is lost from 480 rows. The edge
+  energy of one crop is 16.4 for NRD native, 10.2 for RR DLAA and 5.2 for RR Quality.
+- FSR Ray Regeneration needs an RX 9000 and is untested here (open item).

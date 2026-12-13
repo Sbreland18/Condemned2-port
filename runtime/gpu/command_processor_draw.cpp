@@ -2518,12 +2518,33 @@ bool CommandProcessor::UpscaleScene(Rhi::Texture& scene, Rhi::Texture& input)
     m_last_upscale = now;
     if (!m_upscaler->Dispatch(p))
         return false;
+    // At native resolution the input is the scene texture itself: keep its alpha (the glow,
+    // below) in a copy before the upscaled colour is written over it. Without it, DLSS Ray
+    // Reconstruction's DLAA turned Rock Bottom into a white haze.
+    Rhi::Texture* alpha_source = &input;
+    if (&input == &scene)
+    {
+        if (m_upscale_alpha == nullptr || m_upscale_alpha->Width() != scene.Width() || m_upscale_alpha->Height() != scene.Height() ||
+            m_upscale_alpha->GetFormat() != scene.GetFormat())
+        {
+            Rhi::TextureDesc td;
+            td.width = scene.Width();
+            td.height = scene.Height();
+            td.format = scene.GetFormat();
+            td.name = "scene before upscaling (its alpha)";
+            m_upscale_alpha = m_device->CreateTexture(td);
+        }
+        if (m_upscale_alpha == nullptr)
+            return false;
+        m_device->CopyTexture(*m_upscale_alpha, 0, 0, scene, 0, 0, scene.Width(), scene.Height());
+        alpha_source = m_upscale_alpha.get();
+    }
     m_device->CopyTexture(scene, 0, 0, *m_upscaled, 0, 0, scene.Width(), scene.Height());
     // The upscalers' output alpha is not the scene's: FSR and XeSS write 1. Condemned 2 keeps
     // its glow in the scene colour's alpha (written by the per-tile glow passes, read by the
     // bloom downsample, pixel shader F119.., from the scene texture): at 1 the whole picture
     // bloomed into a white haze. The scene's alpha is stretched from the render size instead.
-    Stretch(scene, Rhi::Rect{0, 0, int32_t(scene.Width()), int32_t(scene.Height())}, input,
+    Stretch(scene, Rhi::Rect{0, 0, int32_t(scene.Width()), int32_t(scene.Height())}, *alpha_source,
             Rhi::Rect{0, 0, int32_t(input.Width()), int32_t(input.Height())}, true);
     m_upscaler_reset = false;
     if (m_upscaled_frames++ == 0)

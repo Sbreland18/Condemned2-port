@@ -435,6 +435,7 @@ private:
     int m_upscaler_setting = -1;       // Port::Config::Upscaler and UpscalerMode the upscaler was made for
     uint32_t m_upscaler_size[2] = {};  // and its size
     std::unique_ptr<Rhi::Texture> m_upscaled;
+    std::unique_ptr<Rhi::Texture> m_upscale_alpha; // native upscaling: the scene before it, for its alpha
     bool m_upscaler_reset = true;      // no history for the next upscale
     uint64_t m_upscaled_frames = 0;
     std::chrono::steady_clock::time_point m_last_upscale{};
