@@ -21,12 +21,21 @@
 // game runs as fast as it draws; FrameRateLimit then paces the flips on the host clock (the
 // GPU thread waits, as it waited for the vblank). The host swap chain's VSync is separate.
 //
+// Focus loss (graphics.ini PauseOnFocusLoss / BackgroundFrameRate, docs/phase4-modernization.md
+// milestone 7): this hook runs on the command-processor thread for every swap, so it is also
+// where the game is held. Paused, the thread waits here until the window is back; the title's
+// main thread then waits on the GPU as it does for a late vblank, the audio driver stops asking
+// for frames (kernel_audio.cpp), and the millisecond tick the engine timer counts
+// (KeTimeStampBundle+16, Kernel::GuestMilliseconds) stands still, so the paused time never
+// reaches the game. Not paused, an unfocused window's flips are paced at BackgroundFrameRate.
+//
 // Game clock check: sub_822D12E8 returns an object's frame time (the engine timer of r3+4,
 // slowed by the game's time scales). The player's look update asks it once a frame from
 // sub_8230AC70 (`bl 0x822d12e8` at 0x8230B070, return address 0x8230B074). Every 10 s of play
 // the hook logs that clock against the host clock (game seconds per real second, frames, the
 // shortest and longest frame), so a run at 60 fps and one uncapped can be compared.
 
+#include "game_pause.h"
 #include "log.h"
 #include "port_config.h"
 
@@ -69,19 +78,32 @@ PPC_FUNC(sub_8265EC70)
     if (logged_interval.exchange(interval) != interval)
         LOG_PATCH(INFO, "Frame rate: the game asks for presentation interval %u%s", interval,
                   config.unlock_fps ? " (unlocked: flipped at once)" : "");
-    if (config.unlock_fps)
+    if (Kernel::GamePaused())
     {
+        static std::atomic<uint32_t> holds{0};
+        const auto held = Clock::now();
+        Kernel::WaitWhileGamePaused();
+        if (holds++ < 8)
+            LOG_PATCH(INFO, "Focus pause: frames held %.1f s", std::chrono::duration<double>(Clock::now() - held).count());
+    }
+    if (config.unlock_fps)
         ctx.r3.u64 = ctx.r3.u32 & ~0xF00u;
-        if (config.fps_limit > 0.0f)
-        {
-            static Clock::time_point next{};
-            const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / config.fps_limit));
-            const auto now = Clock::now();
-            if (next.time_since_epoch().count() == 0 || now - next > period)
-                next = now; // first frame, or a stall (loading): no catching up
-            WaitUntil(next);
-            next += period;
-        }
+    float limit = config.unlock_fps ? config.fps_limit : 0.0f;
+    const bool background = !Port::WindowFocused() && config.background_fps > 0.0f;
+    if (background)
+        limit = limit > 0.0f ? std::min(limit, config.background_fps) : config.background_fps;
+    static std::atomic<bool> was_background{false};
+    if (was_background.exchange(background) != background)
+        LOG_PATCH(INFO, "Frame rate: %s", background ? "window unfocused, capped at BackgroundFrameRate" : "window focused, background cap off");
+    if (limit > 0.0f)
+    {
+        static Clock::time_point next{};
+        const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / limit));
+        const auto now = Clock::now();
+        if (next.time_since_epoch().count() == 0 || now - next > period)
+            next = now; // first frame, or a stall (loading): no catching up
+        WaitUntil(next);
+        next += period;
     }
     __imp__sub_8265EC70(ctx, base);
 }

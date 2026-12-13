@@ -33,6 +33,8 @@
 //                      kept in the profile like any unlock: use with a scratch save folder)
 //   --show-achievements S  open the achievement list S seconds after the window opens (as
 //                      F4 or Back + L3 would; for checking the list in captures)
+//   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
+//                      at B (for checking PauseOnFocusLoss / BackgroundFrameRate in scripted runs)
 //   --config-dir DIR   read and write graphics.ini, bindings.ini and audio.ini in DIR instead of
 //                      next to the executable (scripted test runs keep the player's own files)
 //   --dump-xui-schema NAMES@OUT  write the XUI classes named in NAMES (one per line) and their
@@ -151,6 +153,7 @@ int main(int argc, char** argv)
     std::string texture_dump_dir;
     std::vector<std::pair<uint16_t, double>> test_achievements; // --test-achievement
     double show_achievements_at = -1.0;                          // --show-achievements
+    double unfocus_at = -1.0, refocus_at = -1.0;                // --unfocus
     for (int i = 1; i < argc;)
     {
         int consumed = 0;
@@ -203,6 +206,13 @@ int main(int argc, char** argv)
             mute = true, consumed = 1;
         else if (strcmp(argv[i], "--prebuild-shaders") == 0)
             prebuild_shaders = true, consumed = 1;
+        else if (strcmp(argv[i], "--unfocus") == 0 && i + 1 < argc)
+        {
+            char* end = nullptr;
+            unfocus_at = strtod(argv[i + 1], &end);
+            refocus_at = *end == ',' ? strtod(end + 1, nullptr) : -1.0;
+            consumed = 2;
+        }
         else if (strcmp(argv[i], "--show-achievements") == 0 && i + 1 < argc)
             show_achievements_at = strtod(argv[i + 1], nullptr), consumed = 2;
         else if (strcmp(argv[i], "--test-achievement") == 0 && i + 1 < argc)
@@ -436,6 +446,18 @@ int main(int argc, char** argv)
             Kernel::EndProcess(0); // guest threads are still running; end them with the process
         }
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (unfocus_at >= 0.0 && elapsed >= unfocus_at)
+        {
+            LOG_KERNEL(INFO, "--unfocus: window focus lost (simulated)");
+            Port::SetWindowFocused(false);
+            unfocus_at = -1.0;
+        }
+        else if (unfocus_at < 0.0 && refocus_at >= 0.0 && elapsed >= refocus_at)
+        {
+            LOG_KERNEL(INFO, "--unfocus: window focus back (simulated)");
+            Port::SetWindowFocused(true);
+            refocus_at = -1.0;
+        }
         if (show_achievements_at >= 0.0 && elapsed >= show_achievements_at)
         {
             LOG_KERNEL(INFO, "--show-achievements: opening the list");

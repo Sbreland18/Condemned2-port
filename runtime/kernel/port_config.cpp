@@ -1,6 +1,7 @@
 #include "port_config.h"
 
 #include "log.h"
+#include "game_pause.h"
 
 #include <algorithm>
 #include <atomic>
@@ -59,7 +60,7 @@ AspectRatio = auto
 # picture is SDR; PaperWhite sets how bright its white is (nits; auto = Windows' "SDR content
 # brightness", so the game matches the desktop), and PeakBrightness how far the brightest
 # highlights are expanded (nits; auto = the display's reported peak, at most 4x PaperWhite).
-# Off by default until verified on Condemned 2 (Phase 4).
+# Off by default: turn it on with Windows HDR on (verified on Condemned 2, Phase 4 milestone 7).
 HDR = off
 PaperWhite = auto
 PeakBrightness = auto
@@ -643,6 +644,10 @@ Preset = custom
     {
         if (g_focused.exchange(focused) != focused)
             LOG_PATCH(INFO, "Window %s", focused ? "focused" : "unfocused");
+        // PauseOnFocusLoss: stop the game's clocks and hold its frames (game_pause.h,
+        // patches/frame_rate.cpp) until the window is back; off: run on, capped at
+        // BackgroundFrameRate by the frame limiter.
+        Kernel::SetGamePaused(!WindowFocused() && Config::Get().pause_on_focus_loss);
     }
 
     bool WindowFocused()
@@ -653,6 +658,8 @@ Preset = custom
     void SetIgnoreFocus(bool ignore)
     {
         g_ignore_focus = ignore;
+        if (ignore)
+            Kernel::SetGamePaused(false); // (no Config::Get here: the command line may not have named the config folder yet)
     }
 
     namespace

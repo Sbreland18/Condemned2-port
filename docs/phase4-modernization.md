@@ -427,3 +427,73 @@ scratch folders under `build\p42\*`):
 - Anti-Lag 2, its frame types with FSR FG, and XeLL without frame generation need AMD / Intel
   GPUs (open items).
 - Frame generation is D3D12 only, as in the Condemned port.
+
+## Milestone 7: HDR10, borderless and VRR, pause on focus loss, background frame cap
+
+**What it does.**
+- `HDR = on` sends HDR10 when Windows HDR is on for the game's display. `PaperWhite`,
+  `PeakBrightness` and `BlackLevel` set the levels. It stays off by default, so a display
+  without HDR is never affected.
+- `Borderless` (and Alt+Enter / F11) switches to borderless fullscreen. With `VSync = off`, frames
+  are presented with tearing allowed, which a VRR display (G-Sync / FreeSync) needs.
+- `PauseOnFocusLoss = on` (default) pauses the game while its window is unfocused or minimised.
+  With it off, the game keeps running, capped at `BackgroundFrameRate` (default 30).
+
+**How.**
+- HDR, borderless, tearing and the presenter's settings came from the Condemned port and needed no
+  change.
+- The focus pause did not: the Condemned port held its main loop in its `Sleep(1)` frame limiter,
+  and Condemned 2 has no such limiter. Focus events were recorded (`Port::SetWindowFocused`) but
+  nothing read them.
+  - `Port::SetWindowFocused` now calls `Kernel::SetGamePaused`.
+  - The flip hook `sub_8265EC70` (`patches/frame_rate.cpp`, milestone 1) runs on the
+    command-processor thread at every swap. It now waits there while the game is paused. The
+    title's main thread then waits on the GPU, as it waits for a late vblank.
+  - The audio driver stops asking for frames (`kernel_audio.cpp`).
+  - The millisecond tick the engine timer counts (`KeTimeStampBundle+16`,
+    `Kernel::GuestMilliseconds`) stands still, so the paused time never reaches the game.
+  - The background cap paces the flips in the same hook, as `FrameRateLimit` does.
+- New runner option for scripted checks: `--unfocus A,B` acts as if the window lost focus A
+  seconds after it opened and got it back at B.
+
+**Verified** (RTX 5090, 3440x1440 display in Windows HDR mode, 400 nits peak; `walk2.txt`
+replay; scratch folders under `build\p43\*`):
+- **Pause on focus loss** (`--unfocus 185,200`, in Rock Bottom), from the log:
+  "Game clocks stopped (window not focused)", "Game clocks restarted after 15.0 s stopped",
+  "Focus pause: frames held 15.0 s".
+  - The 10 s window around the pause reads "game clock 9.924 s in 24.916 s … frame time
+    9.00-21.00 ms": no frame saw the 15 s.
+  - The next window reads "x1.0025, 90.4 fps".
+  - Captures inside the pause show the same frozen scene.
+- **Background cap** (`PauseOnFocusLoss = off`, `BackgroundFrameRate = 30`): unfocused, the log
+  shows "game clock 10.034 s in 10.000 s (x1.0034), 301 frames (30.1 fps)". The game keeps real
+  time, and the frame rate returns to 89 fps on focus.
+- **HDR10, D3D12** (16:9):
+  - Log: "HDR10 output: colour space G2084/P2020 …, paper white 240 nits, peak 400 nits".
+    Paper white auto = Windows' SDR content brightness; peak = the display's.
+  - Measured with `tools/bbuf.py` against the same frames in SDR, scaled to the same 240-nit
+    white:
+
+    | Frame | HDR10 mean / max (nits) | SDR mean / max (nits) |
+    |---|---|---|
+    | Intro (60 s) | 87.3 / 401.5 | 53.4 / 240 |
+    | Rock Bottom (175 s) | 1.2 / 34.9 | 1.6 / 37.0 |
+    | Rock Bottom (211.5 s) | 2.9 / 127.4 | 3.2 / 91.7 |
+
+  - Shadows and mid-tones match SDR. Highlights expand to the display's peak, with nothing past it
+    ("above peak+2% 0.000%") and 0 pixels outside Rec.709.
+- **HDR10, Vulkan, borderless:**
+  - Log: "Vulkan: HDR10 output: colour space HDR10_ST2084 … metadata set
+    (VK_EXT_hdr_metadata)".
+  - "Borderless fullscreen on". The swap chain is remade at 3440x1440 with present mode
+    "immediate" (VSync off).
+  - The capture is 3440x1440, HDR10, peak 401.5 nits.
+- **Tearing:** "D3D12: tearing presents supported" (DXGI_FEATURE_PRESENT_ALLOW_TEARING). On
+  Vulkan with VSync off, the present mode is IMMEDIATE.
+
+**Limits:**
+- VRR itself was not observed: that needs someone watching a G-Sync / FreeSync display. The port
+  provides what VRR needs: tearing presents with VSync off, and VSync on otherwise.
+- The HDR calibration page (paper white, peak, black point with test marks) belongs to the
+  in-game PC Settings menu (milestone 8). Until then the levels are set in `graphics.ini`.
+- While paused the window shows the last frame; the picture is not redrawn.

@@ -34,7 +34,7 @@ namespace Port
         // otherwise SDR. paper_white: nits for the title's SDR white (0 = Windows' SDR content
         // brightness); peak: nits that the brightest highlights are expanded to (0 = the
         // display's reported peak, at most 4x paper white).
-        bool hdr = false; // graphics.ini default until verified on Condemned 2 (Phase 4)
+        bool hdr = false; // graphics.ini HDR: off unless the player turns it on (verified, Phase 4 milestone 7)
         float paper_white = 0.0f, peak_brightness = 0.0f;
         // HDR black point in steps of half a percent of the SDR code range, -10 (lift) to 10
         // (crush); 0 = as the title draws it (Rhi::Device::SetHdrLevels).
@@ -320,7 +320,9 @@ namespace Port
     void ResolveRenderSize(int display_width, int display_height);
 
     // Window focus, set by the windowed runner's event loop (focus lost, minimised) and read
-    // by the frame limiter. True until told otherwise (headless runs, tests).
+    // by the frame limiter. True until told otherwise (headless runs, tests). Losing focus pauses
+    // the game with PauseOnFocusLoss = on (Kernel::SetGamePaused), else caps it at
+    // BackgroundFrameRate.
     void SetWindowFocused(bool focused);
     bool WindowFocused();
     // --no-pause-unfocused (tests, scripted runs): keep running at full rate without focus.
