@@ -53,7 +53,7 @@ Backend = d3d12
 # 16:9 shows more to the sides (Hor+); 16:10 (Steam Deck) shows more above and below with the
 # same width of view (1280x800); narrower than 16:10 is kept at 16:10. Menus and the HUD stay
 # in the centred 16:9 area. Applied at the next start.
-AspectRatio = 16:9
+AspectRatio = auto
 
 # HDR10 output when Windows HDR is on for the game's display (off: always SDR). The game's
 # picture is SDR; PaperWhite sets how bright its white is (nits; auto = Windows' "SDR content

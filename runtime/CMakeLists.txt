@@ -827,7 +827,7 @@ if(TARGET Condemned2)
     # test keeps the original 60 Hz pacing: its config folder sets UnlockFrameRate = off (the
     # game's default is on since Phase 4, patches/frame_rate.cpp).
     set(CONDEMNED2_PACED_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/test_config_paced")
-    file(WRITE "${CONDEMNED2_PACED_CONFIG}/graphics.ini" "UnlockFrameRate = off\n")
+    file(WRITE "${CONDEMNED2_PACED_CONFIG}/graphics.ini" "UnlockFrameRate = off\nAspectRatio = 16:9\n")
     add_test(NAME title_screen_renders
         COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
                 --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --config-dir "${CONDEMNED2_PACED_CONFIG}"
@@ -857,8 +857,8 @@ if(TARGET Condemned2)
     # swap-numbered check needs, and the Vulkan run sets Backend = vulkan.
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test_level_reset.cmake"
         "file(REMOVE_RECURSE \"${CONDEMNED2_LEVEL_DIR}\")\n"
-        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_d3d12/graphics.ini\" \"UnlockFrameRate = off\\n\")\n"
-        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_vulkan/graphics.ini\" \"UnlockFrameRate = off\\nBackend = vulkan\\n\")\n")
+        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_d3d12/graphics.ini\" \"UnlockFrameRate = off\\nAspectRatio = 16:9\\n\")\n"
+        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_vulkan/graphics.ini\" \"UnlockFrameRate = off\\nAspectRatio = 16:9\\nBackend = vulkan\\n\")\n")
     add_test(NAME level_reset COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/test_level_reset.cmake")
     set_tests_properties(level_reset PROPERTIES FIXTURES_SETUP level_fresh)
     add_test(NAME level_renders

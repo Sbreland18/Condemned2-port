@@ -58,7 +58,7 @@ use scratch config and save folders under `build\` and are muted (§12.4).
 
 ## Milestone 2: widescreen (Hor+ above 16:9, Vert+ at 16:10)
 
-**What it does.** `graphics.ini AspectRatio` (auto, 16:9, 16:10, 21:9, 32:9 or W:H; default 16:9)
+**What it does.** `graphics.ini AspectRatio` (auto, 16:9, 16:10, 21:9, 32:9 or W:H; default auto)
 sets the game's back buffer: 720 lines and wider above 16:9 (21:9 = 1696x720), 1280x800 at 16:10.
 The 3D scene fills the whole picture. Above 16:9 the view widens to the sides (Hor+); at 16:10 it
 keeps the 16:9 width of view and shows more above and below (Vert+). Menus (Scaleform) stay in the
@@ -113,6 +113,8 @@ centred 16:9 stage, pillarboxed.
   its stage show at x ≈ 1500–1590 (y ≈ 200–330) in Rock Bottom. The movie viewport record carries a
   scissor (GFx flag 4), but the code that fills it was not found in this milestone; clipping the
   HUD movie to its stage is left in `docs/open-items.md`.
-- The default stays `AspectRatio = 16:9`; `auto` takes the desktop display's ratio.
+- **Default `AspectRatio = auto`, the owner's decision** ("Match my monitor (auto)"): the desktop display's
+  ratio. A `graphics.ini` written before keeps the value it holds. The render ctests pin `AspectRatio = 16:9`
+  in their scratch config folders so their thresholds hold.
 - Only Rock Bottom's opening, the intros and the front end were checked at 21:9 and 16:10; 32:9 was
   not run.

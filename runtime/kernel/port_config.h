@@ -26,7 +26,7 @@ namespace Port
         // Aspect ratio of the game's back buffer (patches/widescreen.cpp): 0 = the desktop
         // display's. Wider than 16:9 widens the picture (Hor+: the same height, more to the
         // sides); 16:10 is 1280x800 with the 16:9 width of view (Vert+).
-        float aspect = 16.0f / 9.0f; // graphics.ini default 16:9
+        float aspect = 0.0f; // graphics.ini default auto (the owner's choice)
         // Derived at startup by ResolveRenderSize: the back buffer the title creates and the
         // host's logical render target (1280 x 720 unless widened).
         unsigned render_width = 1280, render_height = 720;
