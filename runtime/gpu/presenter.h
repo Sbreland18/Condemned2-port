@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,9 @@ public:
     // --capture-output PREFIX@S1,S2,...: write the presented back buffer (Rhi::Device::
     // CaptureNextPresent) to PREFIX-S.bbuf at each S seconds after Init.
     void SetCaptures(const std::string& prefix, std::vector<double> seconds);
+    // --frame-log FILE: one line per presented frame: seconds since the window opened, the frame
+    // time (ms, present to present) and the GPU's time for it (ms; 0 when not measured).
+    void SetFrameLog(const std::string& path);
 
 private:
     SDL_Window* m_window = nullptr;
@@ -85,6 +89,8 @@ private:
     uint64_t m_title_presented = 0;     // main thread: frames at the last title update
     uint64_t m_title_time_ns = 0;
     std::string m_capture_prefix;       // GPU thread
+    std::FILE* m_frame_log = nullptr;   // GPU thread (--frame-log)
+    uint64_t m_frame_log_last_ns = 0;
     std::vector<double> m_capture_seconds;
     uint64_t m_init_time_ns = 0;
 };

@@ -33,6 +33,8 @@
 //                      kept in the profile like any unlock: use with a scratch save folder)
 //   --show-achievements S  open the achievement list S seconds after the window opens (as
 //                      F4 or Back + L3 would; for checking the list in captures)
+//   --frame-log FILE   write each presented frame's time and GPU time to FILE (CSV), for
+//                      profiling (docs/phase4-modernization.md, milestone 9)
 //   --host-key NAME@S[,NAME@S...]  hand the host input a key press (SDL scancode name, e.g.
 //                      Escape or F4) S seconds after the window opens, as the keyboard would: it
 //                      reaches what the port draws over the game (the achievement list), which
@@ -159,6 +161,7 @@ int main(int argc, char** argv)
     double show_achievements_at = -1.0;                          // --show-achievements
     double unfocus_at = -1.0, refocus_at = -1.0;                // --unfocus
     std::vector<std::pair<SDL_Scancode, double>> host_keys;       // --host-key
+    std::string frame_log;                                        // --frame-log
     for (int i = 1; i < argc;)
     {
         int consumed = 0;
@@ -211,6 +214,11 @@ int main(int argc, char** argv)
             mute = true, consumed = 1;
         else if (strcmp(argv[i], "--prebuild-shaders") == 0)
             prebuild_shaders = true, consumed = 1;
+        else if (strcmp(argv[i], "--frame-log") == 0 && i + 1 < argc)
+        {
+            frame_log = argv[i + 1];
+            consumed = 2;
+        }
         else if (strcmp(argv[i], "--host-key") == 0 && i + 1 < argc)
         {
             std::string list = argv[i + 1];
@@ -338,6 +346,11 @@ int main(int argc, char** argv)
         return 5;
     if (!capture_seconds.empty())
         presenter.SetCaptures(capture_prefix, capture_seconds);
+    if (!frame_log.empty())
+    {
+        presenter.SetFrameLog(frame_log);
+        Video::SetGpuThreadProfiling(true);
+    }
     HostInput input;
     input.Init(presenter.Window(), config_dir + "bindings.ini"); // failures logged
     Kernel::SetInputProvider(&input);

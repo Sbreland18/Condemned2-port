@@ -18,6 +18,15 @@ namespace Video
     using SwapHandler = std::function<void(const SwapInfo&)>;
     void SetSwapHandler(SwapHandler handler);
 
+    // Profiling (--frame-log): every 10 s the command-processor thread logs how its time went:
+    // executing packets (translating and recording draws), stalled in WAIT_REG_MEM, and idle
+    // with the ring empty (Phase 4 milestone 9).
+    void SetGpuThreadProfiling(bool on);
+
+    // The title wrote the ring buffer's write pointer (patches/gpu_kick.cpp): wake the
+    // command-processor thread if it is waiting for work. Any guest thread.
+    void NotifyRingWritten();
+
     // Called on the title's thread inside VdSwap, after the swap packet is written: the end of
     // frame `index`'s simulation and the start of the next (low-latency markers and the Reflex
     // wait, runtime/gpu/presenter.cpp). Set before the title starts.

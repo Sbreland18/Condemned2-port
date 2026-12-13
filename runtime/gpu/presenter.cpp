@@ -76,8 +76,21 @@ void Presenter::ApplyColorFilter(Port::Config::ColorFilter filter)
             double(m[1]), double(m[2]), double(m[3]), double(m[4]), double(m[5]), double(m[6]), double(m[7]), double(m[8]));
 }
 
+void Presenter::SetFrameLog(const std::string& path)
+{
+    if (m_frame_log != nullptr)
+        std::fclose(m_frame_log);
+    m_frame_log = std::fopen(path.c_str(), "w");
+    if (m_frame_log == nullptr)
+        LOG_GPU(WARN, "--frame-log: %s could not be written", path.c_str());
+    else
+        std::fputs("seconds,frame_ms,gpu_ms\n", m_frame_log);
+}
+
 Presenter::~Presenter()
 {
+    if (m_frame_log != nullptr)
+        std::fclose(m_frame_log);
     m_device.reset();
     m_pc_settings.reset();
     m_achievement_list.reset();
@@ -335,6 +348,14 @@ void Presenter::OnSwap(const Video::SwapInfo& swap, Rhi::Texture* frame)
         m_capture_seconds.pop_back();
     }
     m_overlay->OnFrame(SDL_GetTicksNS());
+    if (m_frame_log != nullptr)
+    {
+        const uint64_t now = SDL_GetTicksNS();
+        if (m_frame_log_last_ns != 0)
+            std::fprintf(m_frame_log, "%.4f,%.3f,%.3f\n", double(now - m_init_time_ns) / double(SDL_NS_PER_SECOND),
+                         double(now - m_frame_log_last_ns) / 1e6, double(m_device->GpuFrameMs()));
+        m_frame_log_last_ns = now;
+    }
     ApplyHdrLevels();
     if (const auto filter = Port::Config::Get().color_filter; !m_color_filter_set || filter != m_color_filter)
     {

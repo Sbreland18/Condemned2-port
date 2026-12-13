@@ -629,3 +629,62 @@ A (Options), Down ×3, A; then `--host-key` Down, Down, Right, E ×4, Down ×7, 
 - Binding conflicts are not flagged: two controls can share a key, as in bindings.ini.
 - Frame generation offers every choice. A choice the GPU cannot do falls back, and the fallback
   is logged (milestone 6c).
+
+## Milestone 9: Performance profiling
+
+**What it does.** This milestone measured frame pacing and the cost of translating draws, and
+removed the largest cost it found. The level now runs about 1.8x faster.
+
+**How it was measured:**
+- `--frame-log FILE` writes one CSV line per presented frame: seconds since the window opened,
+  frame time and GPU time.
+- The same option turns on a profile line every 10 s from the command-processor thread
+  (`Video::SetGpuThreadProfiling`). It shows the share of time spent executing packets, stalled
+  in WAIT_REG_MEM, translating draws (count and µs each), on other renderer packets, and idle.
+- Scratch script `fstat.py` splits the log into intro / front end / load / level and gives the
+  average, the 1% and 0.1% lows, the maximum and frames over 50 ms.
+
+**What it found:**
+- The GPU itself is not the limit: 0.6 ms a frame at 16:9, 0.8 ms at 21:9.
+- Before the fix, the command-processor thread was idle 46% of the time in the level. It made
+  about 350 one-millisecond sleeps a second, and each sleep really took 1.3 ms.
+- When the title's ring-buffer write pointer moved, the thread only found the new work at its
+  next poll, and the title was waiting on it.
+
+**The fix** (`patches/gpu_kick.cpp`; its header quotes the code):
+- The title's D3D kick-off `sub_82665588` is the only code that stores to CP_RB_WPTR
+  (`lis r11,32712 / stw r29,1812(r11)` at 0x82665714).
+- A hook now calls `Video::NotifyRingWritten` after it.
+- The command-processor thread waits on a condition variable instead of sleeping. The wait still
+  times out after 1 ms for any other writer.
+- It is always on: it changes when the commands run, not what they do. With the game idle (the
+  menus, held to the 175 Hz display's VSync) no core spins.
+
+**Verified** (RTX 5090, replay `walk2`: intro, front end, Rock Bottom load, then 50 s of the level
+walk; scratch folders `build\p45\*`). Level-walk segment:
+
+| Run | Before (1 ms poll) | After (woken on write) |
+|---|---|---|
+| D3D12 16:9 | 87.6 fps, 1% low 60.7, 0.1% low 52.5, max 20.2 ms | 157.1 fps, 1% low 92.9, 0.1% low 83.1, max 12.9 ms |
+| D3D12 21:9 (3440x1440 display) | 68.7 fps, 1% low 48.3, 0.1% low 44.6 | 114.3 fps, 1% low 70.0, 0.1% low 64.4 |
+| Vulkan 16:9 | (not measured before) | 151.5 fps, 1% low 84.8, 0.1% low 61.6, max 40.9 ms |
+
+- Front end: 175 fps at VSync. The 1% low went from 119.6 to 144.2.
+- Frames over 50 ms occur only in the first second and while the level loads (13 at 16:9, the
+  same before and after).
+- Profile line, level, after the fix: "executing 96.6% (WAIT_REG_MEM 0.1%, draws 66.0%: 1735207
+  at 3.8 us, other renderer packets 10.5%), idle 3.4%".
+- Builds: 0 warnings. ctest passes on both builds.
+
+**Next bottleneck (left open):** the command-processor thread is now busy 88-97% of the time in
+the level:
+- About 1,100 draws a frame at 3.5-3.8 µs each are 60-66% of its time.
+- Other renderer packets take about 10%.
+- Reading the ring takes the remaining 20%.
+- Cutting the per-draw cost (state hashing, constant uploads, descriptor writes) needs a
+  sampling profiler. Windows' own `wpr` records one, but reading it needs WPA (Windows
+  Performance Toolkit), which is not installed. That is a download for the owner to approve. It
+  is listed in docs/open-items.md.
+
+**Limits:**
+- The scripted walk has no fights. The fight-scene check (next) repeats the measurement there.

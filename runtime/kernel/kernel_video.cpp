@@ -38,6 +38,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -45,6 +46,17 @@
 
 namespace
 {
+    std::atomic<bool> g_profile_gpu_thread{false};
+    // Nanoseconds of the command-processor thread, since the last profile line.
+    std::atomic<uint64_t> g_wait_reg_mem_ns{0};
+    // The renderer's time (CommandSink::ExecutePacket) on draws and on other packets, and draws.
+    std::atomic<uint64_t> g_sink_draw_ns{0}, g_sink_other_ns{0}, g_sink_draws{0};
+    // The title's ring-buffer write pointer moved (NotifyRingWritten): wakes the idle
+    // command-processor thread.
+    std::mutex g_ring_mutex;
+    std::condition_variable g_ring_cv;
+    uint64_t g_ring_writes = 0; // under g_ring_mutex
+
     using Video::kRegisterBase;  // guest GPU register block
     using Video::kRegisterCount;
     constexpr uint32_t kRegCpRbWptr = kRegisterBase + 0x1C5 * 4;
@@ -258,6 +270,17 @@ namespace
         void WaitRegMem(uint32_t wait_info, uint32_t address, uint32_t reference, uint32_t mask)
         {
             const auto start = std::chrono::steady_clock::now();
+            struct Account // the stall's time for the profile, however the loop ends
+            {
+                std::chrono::steady_clock::time_point start;
+                ~Account()
+                {
+                    if (g_profile_gpu_thread.load(std::memory_order_relaxed))
+                        g_wait_reg_mem_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                          std::chrono::steady_clock::now() - start)
+                                                          .count());
+                }
+            } account{start};
             bool warned = false;
             while (g_gpu_running.load())
             {
@@ -493,7 +516,19 @@ namespace
                     sink_data.resize(n);
                     for (uint32_t k = 0; k < n; k++)
                         sink_data[k] = rd(at + 1 + k);
-                    g_sink->ExecutePacket(op, sink_data.data(), n);
+                    if (g_profile_gpu_thread.load(std::memory_order_relaxed))
+                    {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        g_sink->ExecutePacket(op, sink_data.data(), n);
+                        const uint64_t ns = uint64_t(
+                            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                        const bool draw = op == 0x22 || op == 0x36; // DRAW_INDX, DRAW_INDX_2
+                        (draw ? g_sink_draw_ns : g_sink_other_ns) += ns;
+                        if (draw)
+                            g_sink_draws++;
+                    }
+                    else
+                        g_sink->ExecutePacket(op, sink_data.data(), n);
                 }
                 else if (skipped[op]++ == 0)
                     LOG_GPU(INFO, "null GPU: skipping PM4 opcode 0x%02X (first seen, %u dwords)", op, n);
@@ -510,6 +545,9 @@ namespace
         gpu.base = base;
         gpu.stack_top = ctx.r1.u32;
         uint32_t rptr = 0;
+        using Clock = std::chrono::steady_clock;
+        auto profile_start = Clock::now();
+        uint64_t busy_ns = 0, idle_ns = 0, idle_sleeps = 0;
         while (g_gpu_running.load())
         {
             uint32_t ring_phys, ring_log2, writeback_phys;
@@ -527,16 +565,46 @@ namespace
             {
                 const uint32_t ring_dwords = 1u << (ring_log2 + 1);
                 uint32_t wptr;
+                const auto busy0 = Clock::now();
+                bool any = false;
                 while ((wptr = GuestMemory::Read32(kRegCpRbWptr) & (ring_dwords - 1)) != rptr && g_gpu_running.load())
                 {
+                    any = true;
                     const uint32_t size = gpu.ExecutePacket(
                         [&](uint32_t k) { return GuestMemory::Read32(ring + 4 * (k & (ring_dwords - 1))); }, rptr, 0);
                     rptr = (rptr + size) & (ring_dwords - 1);
                     if (writeback != 0)
                         GuestMemory::Write32(writeback, rptr);
                 }
+                if (any)
+                    busy_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - busy0).count());
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            // Ring empty: wait for the title's next write pointer (Video::NotifyRingWritten, from
+            // the hook on its kick-off function), at most 1 ms (any other writer). A plain 1 ms
+            // sleep here held the level at ~88 fps: each wait cost 1.3 ms of Windows timer
+            // granularity while the title waited on this thread (Phase 4 milestone 9).
+            const auto idle0 = Clock::now();
+            {
+                std::unique_lock lock(g_ring_mutex);
+                const uint64_t seen = g_ring_writes;
+                g_ring_cv.wait_for(lock, std::chrono::milliseconds(1), [&] { return g_ring_writes != seen || !g_gpu_running.load(); });
+            }
+            idle_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - idle0).count());
+            idle_sleeps++;
+            if (g_profile_gpu_thread.load(std::memory_order_relaxed) && Clock::now() - profile_start >= std::chrono::seconds(10))
+            {
+                const double total = double(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - profile_start).count());
+                const uint64_t stalled = g_wait_reg_mem_ns.exchange(0);
+                const uint64_t draw_ns = g_sink_draw_ns.exchange(0), other_ns = g_sink_other_ns.exchange(0), draws = g_sink_draws.exchange(0);
+                LOG_GPU(INFO, "GPU thread profile (10 s): executing %.1f%% (WAIT_REG_MEM %.1f%%, draws %.1f%%: %llu at %.1f us, other "
+                              "renderer packets %.1f%%), idle %.1f%% in %llu waits (%.2f ms each)",
+                        100.0 * double(busy_ns) / total, 100.0 * double(stalled) / total, 100.0 * double(draw_ns) / total,
+                        static_cast<unsigned long long>(draws), draws != 0 ? double(draw_ns) / 1e3 / double(draws) : 0.0,
+                        100.0 * double(other_ns) / total, 100.0 * double(idle_ns) / total,
+                        static_cast<unsigned long long>(idle_sleeps), idle_sleeps != 0 ? double(idle_ns) / 1e6 / double(idle_sleeps) : 0.0);
+                profile_start = Clock::now();
+                busy_ns = idle_ns = idle_sleeps = 0;
+            }
         }
     }
 
@@ -787,4 +855,21 @@ void Video::WriteRegister(uint32_t index, uint32_t value)
 {
     if (index < kRegisterCount)
         GuestMemory::Write32(kRegisterBase + index * 4, value);
+}
+
+namespace Video
+{
+    void SetGpuThreadProfiling(bool on)
+    {
+        g_profile_gpu_thread = on;
+    }
+
+    void NotifyRingWritten()
+    {
+        {
+            std::lock_guard lock(g_ring_mutex);
+            g_ring_writes++;
+        }
+        g_ring_cv.notify_one();
+    }
 }
