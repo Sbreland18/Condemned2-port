@@ -46,9 +46,12 @@ use scratch config and save folders under `build\` and are muted (§12.4).
 - Builds: 0 warnings; ctest passes on both builds.
 
 **Limits:**
-- **Not checked by script:** the melee combo windows (One-Two, Parry Counter, block timing) and TV-antenna
-  tuning speed uncapped. Both run on the game clock, which keeps real time uncapped, but they need a person
-  with a controller to judge. Until then `UnlockFrameRate` stays **off by default**.
+- **On by default, the owner's decision** ("Just go ahead and turn the unlocked frame rate on by default").
+  The melee combo windows (One-Two, Parry Counter, block timing) and TV-antenna tuning speed were **not
+  checked by hand** uncapped. Both run on the game clock, which keeps real time uncapped. `FrameRateLimit`
+  stays 0 (no cap); `VSync = on` (default) still holds presentation to the display's refresh.
+- The swap-numbered ctests (`title_screen_renders` at swap 7400, `level_renders` / `level_renders_vulkan`
+  at swap 11500) assume 60 Hz pacing, so their scratch config folders set `UnlockFrameRate = off`.
 - The engine timer counts whole milliseconds. Above about 500 fps a frame's time becomes 1–2 ms steps
   (0 ms past 1000 fps), so a cap such as 240 is advised. In the level the game draws about 95–115 fps anyway.
 - No physics substep count was measured: physics runs at its fixed database rate, not per frame.

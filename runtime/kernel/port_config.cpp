@@ -35,9 +35,8 @@ namespace Port
 # in the game: Options > PC Settings (saved here).
 
 # on: the game presents each frame as soon as it is drawn, instead of at the display's 60 Hz
-# vertical blank (the Xbox 360's pacing). The game's clock follows real time either way. Off by
-# default until combo timing and the TV-antenna prompts are checked by hand uncapped.
-UnlockFrameRate = off
+# vertical blank (the Xbox 360's pacing). The game's clock follows real time either way.
+UnlockFrameRate = on
 
 # Frame-rate cap with UnlockFrameRate = on (0 = none).
 FrameRateLimit = 0

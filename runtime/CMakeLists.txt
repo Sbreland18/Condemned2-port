@@ -823,11 +823,15 @@ if(TARGET Condemned2)
     # 140 s (swap ~8300). The frame at VdSwap 7400 (about 124 s, mid-way) is read back; the
     # title screen is a still image: 1383 distinct colours and 2.9% lit pixels at swaps 6900
     # and 7400 alike, against 110 colours and 0.0% for a black frame between movies.
-    # CheckFrame (condemned2_main.cpp) requires 1000 colours and 1.5% lit. Swap-based: revisit
-    # when Phase 4 changes presentation pacing (a time-based check would be sturdier).
+    # CheckFrame (condemned2_main.cpp) requires 1000 colours and 1.5% lit. Swap-based, so the
+    # test keeps the original 60 Hz pacing: its config folder sets UnlockFrameRate = off (the
+    # game's default is on since Phase 4, patches/frame_rate.cpp).
+    set(CONDEMNED2_PACED_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/test_config_paced")
+    file(WRITE "${CONDEMNED2_PACED_CONFIG}/graphics.ini" "UnlockFrameRate = off\n")
     add_test(NAME title_screen_renders
         COMMAND Condemned2 "${CONDEMNED2_XEX}" --game-dir "${CONDEMNED2_GAME_DIR}"
-                --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --log "${CMAKE_CURRENT_BINARY_DIR}/test_title_screen.log"
+                --save-dir "${CONDEMNED2_TEST_SAVE_DIR}" --config-dir "${CONDEMNED2_PACED_CONFIG}"
+                --log "${CMAKE_CURRENT_BINARY_DIR}/test_title_screen.log"
                 --timeout 180 --check-frame 7400 --mute --no-pause-unfocused)
     set_tests_properties(windowed_presents_swaps PROPERTIES
         SKIP_RETURN_CODE 77
@@ -848,11 +852,13 @@ if(TARGET Condemned2)
         --press A@153 --press A@160 --press A@167)
     set(CONDEMNED2_LEVEL_CHECK --check-frame 11500 --check-min-colours 8000 --check-min-lit 40)
     set(CONDEMNED2_LEVEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_level")
-    # The fixture empties the folder and writes the Vulkan run's graphics.ini (Backend = vulkan;
-    # the runner fills in the other keys with their defaults).
+    # The fixture empties the folder and writes both runs' graphics.ini (the runner fills in the
+    # other keys with their defaults): UnlockFrameRate = off keeps the 60 Hz pacing the
+    # swap-numbered check needs, and the Vulkan run sets Backend = vulkan.
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test_level_reset.cmake"
         "file(REMOVE_RECURSE \"${CONDEMNED2_LEVEL_DIR}\")\n"
-        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_vulkan/graphics.ini\" \"Backend = vulkan\\n\")\n")
+        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_d3d12/graphics.ini\" \"UnlockFrameRate = off\\n\")\n"
+        "file(WRITE \"${CONDEMNED2_LEVEL_DIR}/config_vulkan/graphics.ini\" \"UnlockFrameRate = off\\nBackend = vulkan\\n\")\n")
     add_test(NAME level_reset COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/test_level_reset.cmake")
     set_tests_properties(level_reset PROPERTIES FIXTURES_SETUP level_fresh)
     add_test(NAME level_renders
