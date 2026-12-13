@@ -125,3 +125,42 @@ centred 16:9 stage, pillarboxed.
   overlay (if the game has one, e.g. a damage tint) would cover only that area.
 - Only Rock Bottom's opening, the intros and the front end were checked at 21:9 and 16:10; 32:9 was
   not run.
+
+## Milestone 3: shader pre-compilation from the game's shader library
+
+**What it does.** At every start the game's shaders are compiled to DXIL on background threads
+before they are drawn; `Condemned2.exe --prebuild-shaders` does the same with progress lines
+("Shader prebuild progress: N of M") and exits (the launcher's shader step). DXIL goes to
+`shader_cache\shaders` next to the executable; later starts only check it.
+
+**How** (`runtime/gpu/shader_prebuild.cpp`):
+- The library is `shaderlibraries\yeti.shaderlib` in `Layer01.Arch02` (5,776,168 bytes, LZX type
+  9; a loose file at that path in the mods folder replaces it). Its 1,162 containers use the D3D
+  library's own layout (flags 0x102A1100 pixel, 0x102A1101 vertex: virtual size +4, physical size
+  +8, shader description at +0x18 → microcode offset in the physical part, size, interpolator
+  info +0x14), not Condemned's 0x102A0E0x layout; all 1,162 parse. 250 distinct pixel shaders
+  and 149 vertex shaders.
+- Pixel shaders are built for every interpolator count from 1 to the declared one (position
+  register 255, as every run-time pixel shader is); vertex shaders once each, as the command
+  processor builds them (no interpolators, no position register): 1,389 variants.
+- XenosRecomp fork (`condemned2`): 1D texture fetches named an undeclared
+  `sN_Texture1DDescriptorIndex`, so 152 variants (and the draws using them) failed to compile.
+  The runtime binds a 1D texture as a Texture2D of height 1 (as Xenia), so a 1D fetch is now
+  translated as a 2D fetch at v = 0.5 (offsets on u only; texel coordinates scaled by the width).
+
+**Verified** (RTX 5090, D3D12, scratch `build\p30`):
+- Cold cache: "Shader prebuild: 250 pixel and 149 vertex shaders from 1 shader library, 1389
+  variants: 1389 compiled now, 0 already cached, 0 failed; 1522 ms on 16 threads". Warm: 0 compiled,
+  1389 cached.
+- Then a run into Rock Bottom (215 s): every pixel shader drawn came from the prebuilt DXIL (no new
+  pixel DXIL in the cache); 28 shaders were still compiled in game (vertex shaders not in the
+  library as drawn, and host shaders), against 46 with pixel shaders only. Shader time in the
+  whole run: 106 ms over 114 shaders; pipeline creation (196 ms over 83 pipelines on a cold
+  pipeline library) is now the larger first-run cost, and the pipeline library removes it on later runs.
+- Builds: 0 warnings; ctest passes on both builds.
+
+**Limits:**
+- Vertex shaders the D3D library patches for a vertex declaration (or that do not come from the
+  library) are still compiled when first drawn; about 25 by Rock Bottom, each well under a frame.
+- Pipelines are not prebuilt: a pipeline needs the draw's render state, so they come from the
+  pipeline library that the first run fills.

@@ -3,11 +3,10 @@
 // the background before they are first drawn, so a first run on a machine does not stall on
 // DXC (about 8 ms per shader) when a level shows them.
 //
-// The shaders come from the title's shader libraries (ShaderLibraries\*.ShaderLib00p inside
-// the .Arch00 archives, or a loose file of that path in the mods folder). They hold the
-// title's shaders in the older container layout of the D3D library
-// (tools/XenosRecomp/XenosRecomp/legacy_container.cpp): flags 0x102A0E00 (pixel) or
-// 0x102A0E01 (vertex), the header size, the microcode size, then the microcode after the header.
+// The shaders come from the title's shader library (shaderlibraries\yeti.shaderlib inside
+// Layer01.Arch02, or a loose file of that path in the mods folder), in the D3D library's
+// container layout that XenosRecomp reads natively: flags 0x102A1100 (pixel) or 0x102A1101
+// (vertex); see FindPixelShaders.
 //
 // Only pixel shaders are built. The command processor translates a pixel shader for the
 // interpolator count of the draw (SQ_PROGRAM_CNTL: the vertex shader's exports and the pixel

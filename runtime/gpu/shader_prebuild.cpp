@@ -11,13 +11,14 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 
 #include "host_os.h"
 
 namespace
 {
-    constexpr uint32_t kLegacyPixelFlags = 0x102A0E00;
+    constexpr uint32_t kPixelFlags = 0x102A1100, kVertexFlags = 0x102A1101;
     constexpr uint32_t kMaxInterpolators = 16;
 
     uint32_t Be32(const uint8_t* p)
@@ -31,31 +32,41 @@ namespace
         return s.size() >= n && _stricmp(s.c_str() + s.size() - n, suffix) == 0;
     }
 
-    struct PixelShader
+    // The pixel shaders of one shader library, by microcode (duplicates are kept once), with
+    // the largest interpolator count any of its containers declares, and its vertex shaders. Condemned 2's library
+    // (shaderlibraries\yeti.shaderlib, 1,162 containers) uses the D3D library's own layout
+    // (XenosRecomp shader.h ShaderContainer / Shader): flags 0x102A1100 (pixel) or 0x102A1101
+    // (vertex), the virtual size (+4), the physical size (+8), and at +0x18 the offset of the
+    // shader description; its +0 is the microcode's offset in the physical part (which follows
+    // the virtual part), +4 its size in bytes, and +0x14 the interpolator info
+    // ((value >> 5) & 0x1F interpolators).
+    void FindShaders(const std::vector<uint8_t>& lib, std::map<std::vector<uint32_t>, uint32_t>& pixel,
+                     std::set<std::vector<uint32_t>>& vertex)
     {
-        std::vector<uint32_t> microcode; // host-order dwords, as the command processor reads them
-        uint32_t interpolators = 1;      // declared by the container
-    };
-
-    // The pixel shaders of one shader library, by microcode (duplicates are kept once). The
-    // containers are found as the command processor finds the xex's (IndexImageShaders), and
-    // each must hold its shader description inside its header.
-    void FindPixelShaders(const std::vector<uint8_t>& lib, std::map<std::vector<uint32_t>, uint32_t>& out)
-    {
-        for (size_t a = 0; a + 0x18 <= lib.size(); a += 4)
+        for (size_t a = 0; a + 0x24 <= lib.size(); a += 4)
         {
             const uint8_t* p = lib.data() + a;
-            if (Be32(p) != kLegacyPixelFlags)
+            const uint32_t flags = Be32(p);
+            if (flags != kPixelFlags && flags != kVertexFlags)
                 continue;
-            const uint32_t header = Be32(p + 4), size = Be32(p + 8), desc = Be32(p + 0x14);
-            if (header < 0x24 || header > 0x10000 || (header % 4) != 0 || size == 0 || size > 0x10000 || (size % 12) != 0 ||
-                a + header + size > lib.size() || desc < 0x18 || desc + 0x14 > header)
+            const uint32_t virtual_size = Be32(p + 4), physical_size = Be32(p + 8), desc = Be32(p + 0x18);
+            if (desc < 0x24 || desc + 0x18 > virtual_size || virtual_size > 0x100000 || physical_size > 0x100000 ||
+                a + virtual_size + physical_size > lib.size())
                 continue;
+            const uint32_t offset = Be32(p + desc), size = Be32(p + desc + 4);
+            if (size == 0 || (size % 12) != 0 || offset + size > physical_size)
+                continue;
+            const uint8_t* code = p + virtual_size + offset;
             std::vector<uint32_t> microcode(size / 4);
             for (size_t i = 0; i < microcode.size(); i++)
-                microcode[i] = Be32(p + header + i * 4);
-            const uint32_t declared = (Be32(p + desc + 0x10) >> 5) & 0x1F;
-            uint32_t& count = out[std::move(microcode)];
+                microcode[i] = Be32(code + i * 4);
+            if (flags == kVertexFlags)
+            {
+                vertex.insert(std::move(microcode));
+                continue;
+            }
+            const uint32_t declared = (Be32(p + desc + 0x14) >> 5) & 0x1F;
+            uint32_t& count = pixel[std::move(microcode)];
             count = std::max({count, declared, 1u});
         }
     }
@@ -86,9 +97,10 @@ void ShaderPrebuild::Run(Rhi::Device& device)
 {
     const auto start = std::chrono::steady_clock::now();
 
-    // The shader libraries: every *.ShaderLib00p in the archives in the game directory (a
+    // The shader libraries: every *.shaderlib in the .Arch02 archives in the game directory (a
     // loose file at the same path in the mods folder replaces it, as for the title).
     std::map<std::vector<uint32_t>, uint32_t> shaders;
+    std::set<std::vector<uint32_t>> vertex_shaders;
     uint32_t libraries = 0;
     std::filesystem::path game_dir;
     if (!Vfs::Resolve("d:\\", game_dir))
@@ -96,7 +108,7 @@ void ShaderPrebuild::Run(Rhi::Device& device)
     std::error_code ec;
     for (std::filesystem::directory_iterator it(game_dir, ec), end; !ec && it != end; it.increment(ec))
     {
-        if (!EndsWithNoCase(it->path().filename().string(), ".arch00"))
+        if (!EndsWithNoCase(it->path().filename().string(), ".arch02"))
             continue;
         std::filesystem::path archive;
         if (!Vfs::Resolve("d:\\" + it->path().filename().string(), archive))
@@ -106,7 +118,7 @@ void ShaderPrebuild::Run(Rhi::Device& device)
             continue;
         for (const GameArchive::Entry& e : entries)
         {
-            if (!EndsWithNoCase(e.path, ".shaderlib00p"))
+            if (!EndsWithNoCase(e.path, ".shaderlib"))
                 continue;
             std::vector<uint8_t> bytes;
             std::filesystem::path loose;
@@ -118,7 +130,7 @@ void ShaderPrebuild::Run(Rhi::Device& device)
             }
             else if (!GameArchive::Read(archive, e, bytes))
                 continue;
-            FindPixelShaders(bytes, shaders);
+            FindShaders(bytes, shaders, vertex_shaders);
             libraries++;
         }
     }
@@ -132,12 +144,16 @@ void ShaderPrebuild::Run(Rhi::Device& device)
     struct Job
     {
         const std::vector<uint32_t>* microcode;
-        uint32_t interpolators;
+        uint32_t interpolators; // 0: a vertex shader
     };
     std::vector<Job> jobs;
     for (const auto& [microcode, declared] : shaders)
         for (uint32_t n = 1; n <= std::min(declared, kMaxInterpolators); n++)
             jobs.push_back({&microcode, n});
+    // Vertex shaders: one variant each, as the command processor builds them (no interpolator
+    // count, no position register).
+    for (const auto& microcode : vertex_shaders)
+        jobs.push_back({&microcode, 0});
     std::atomic<size_t> next{0};
     std::atomic<uint32_t> compiled{0}, failed{0};
     std::atomic<size_t> done{0};
@@ -164,16 +180,16 @@ void ShaderPrebuild::Run(Rhi::Device& device)
             const Job& job = jobs[i];
             XenosShader::Translation translation;
             std::string error;
-            const bool translated = XenosShader::Translate(job.microcode->data(), uint32_t(job.microcode->size()), true,
+            const bool translated = XenosShader::Translate(job.microcode->data(), uint32_t(job.microcode->size()), job.interpolators != 0,
                                                            job.interpolators, 0xFF, translation, error);
-            if (translated && device.PrecompileShader(translation.hlsl, true, error))
+            if (translated && device.PrecompileShader(translation.hlsl, job.interpolators != 0, error))
                 compiled++;
             else if (!translated || !error.empty())
             {
                 // Logged for the first few: the draw that uses one compiles it (and logs) itself.
                 if (failed++ < 3)
-                    LOG_GPU(INFO, "Shader prebuild: pixel shader (%zu dwords, %u interpolators) %s failed: %.300s",
-                            job.microcode->size(), job.interpolators, translated ? "HLSL compilation" : "translation", error.c_str());
+                    LOG_GPU(INFO, "Shader prebuild: %s shader (%zu dwords, %u interpolators) %s failed: %.300s",
+                            job.interpolators != 0 ? "pixel" : "vertex", job.microcode->size(), job.interpolators, translated ? "HLSL compilation" : "translation", error.c_str());
             }
         }
     };
@@ -189,8 +205,8 @@ void ShaderPrebuild::Run(Rhi::Device& device)
     if (m_stop)
         return;
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    LOG_GPU(INFO, "Shader prebuild: %zu pixel shaders from %u shader librar%s, %zu variants: %u compiled now, %zu already cached, "
+    LOG_GPU(INFO, "Shader prebuild: %zu pixel and %zu vertex shaders from %u shader librar%s, %zu variants: %u compiled now, %zu already cached, "
                   "%u failed; %.0f ms on %u threads",
-            shaders.size(), libraries, libraries == 1 ? "y" : "ies", jobs.size(), compiled.load(),
+            shaders.size(), vertex_shaders.size(), libraries, libraries == 1 ? "y" : "ies", jobs.size(), compiled.load(),
             jobs.size() - compiled.load() - failed.load(), failed.load(), ms, workers);
 }
