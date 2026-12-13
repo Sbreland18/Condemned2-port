@@ -379,3 +379,79 @@ slot after 1 s", and under `--gpu-validation` the device was removed as hung aft
 **Limits:**
 - NVIDIA only (CUDA in the SDK).
 - The cache adds little in Rock Bottom: its light is mostly baked and direct.
+
+### Neural Texture Compression (`NeuralTextures`, `NeuralTexturesBc7`)
+
+**What it does:** a material override can be an NTC file (`<mods>\materials\<identity>.ntc`, made
+with `ntc_pack`). It is decoded on the GPU when the texture is first used, and with
+`NeuralTexturesBc7` it is kept as BC7.
+
+**Verified** (RTX 5090, scratch mods folder `build\p55`, nothing in the repo):
+- `--dump-textures` on the level walk wrote 567 textures: 227 DXT1, 150 DXT5, 133 DXN, 20 DXT3,
+  37 uncompressed.
+- The rough sleeper's coat (`C26B2AAB460AC31E`, 1024x1024 DXT1) was saved as 32-bit and packed by
+  `ntc_pack --verify`:
+  - 3.75 bits per texel, 510640 bytes;
+  - 46.11 dB with LibNTC on CUDA and 46.12 dB with the game's D3D12 decoder, at most 5 of 255 apart;
+  - BC7 51.45 dB against the decode, 1024 KB of video memory against 4096 KB.
+- In the game, with a red-tinted copy so the replacement shows (`build\p55\ntc`):
+  - "texture C26B2AAB460AC31E replaced by C26B2AAB460AC31E.ntc (neural, 1024x1024, 500 KB file
+    for 1024 KB of texels, decoded in 100.5 ms)";
+  - "encoded to BC7 on the GPU (51.3 dB against the decode)";
+  - the coat is red in the t = 185 s capture;
+  - 174.2 fps.
+- The decoder and encoder are made at start (2226 ms, off the game thread), ahead of the first file.
+
+**Limits:**
+- D3D12 only. The Vulkan backend reports neural textures unavailable.
+- A texture takes about 100 ms to decode the first time it is used. No frame of that run took over 50 ms.
+- Not tested on AMD or Intel GPUs (DP4a path; open item from *Condemned*).
+
+### SM 6.10 LinAlg
+
+The self-test compiles (`cs_6_10`, 2872 bytes of DXIL), but the driver reports "shader model 6.9,
+LinAlg tier 0x0". LinAlg features stay off, and NRC does not need it (its SDK runs on CUDA).
+Running the self-test needs a driver with SM 6.10 (NVIDIA's developer driver). Installing one
+needs the owner's approval.
+
+## Milestone 10: Debug markers, capability tiers and presets
+
+### Debug markers
+
+**What it does:** the D3D12 device counts the debug markers open in its command list. Any compute
+dispatch, ray dispatch or acceleration-structure build recorded outside a marker is logged once
+by name: "GPU work outside a debug marker: …" (`CheckMarked`, `d3d12_device.cpp`). This makes
+CLAUDE.md §14's rule checkable.
+
+**Found and fixed:** the scene BLAS, the TLAS and the static cache's BLAS builds had no marker.
+- They now sit in "RT: scene BLAS (opaque / alpha-tested)", "RT: scene TLAS", "RT: static cache
+  BLAS" and "RT: static cache BLAS (rebuilt)".
+- The opacity-micromap bake sits in "RT: opacity micromaps".
+
+**Verified:** two level walks with every RT feature on (`build\p55\mk_pt`, `build\p55\mk_nrd`):
+- path tracing, NRC, SER, OMM, DLSS RR and NTC in one;
+- GI, ReSTIR, soft shadows, NRD, FSR and FSR frame generation in the other.
+
+Both log 0 "outside a debug marker" lines. The Ultra run (`build\p55\ultra`) logs 0 too.
+
+**Limits:** the check runs on D3D12 only. The Vulkan backend's markers (debug utils labels) sit
+at the same RHI call sites.
+
+### Capability tiers and presets
+
+`Preset = auto` with `--simulate-gpu` (`build\p55\caps`):
+
+| GPU | Preset | Upscaler | Ray tracing |
+|---|---|---|---|
+| RTX 5090 (real) | Ultra | DLSS Quality | all, path tracing, NRD, RR |
+| RTX 5090 (simulated) | Ultra | DLSS Quality | as above |
+| RTX 3080 Ti | High | DLSS Quality | all but path tracing, RR |
+| RX 9070 | High | FSR Quality | all but path tracing |
+| Arc B580 | High | XeSS Quality | all but path tracing |
+| GTX 1060 | Medium | FSR Balanced, DRS 60 | off |
+| Steam Deck | Steam Deck | (Vulkan preset) | off |
+
+- The real 5090 logs "tier 1 (full: RTX 50 path tracing + DLSS)".
+- **Ultra in the level** (`build\p55\ultra`, `walk2.txt`): 153.9 fps, 1% low 115.8, GPU 2.53 ms.
+- No preset turns on `RtNrc`, `RtSer` or `OpacityMicromaps`, which follows what milestones 8
+  and 9 measured.

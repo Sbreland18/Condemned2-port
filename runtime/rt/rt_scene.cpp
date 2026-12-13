@@ -1928,12 +1928,20 @@ Rhi::Texture* RtScene::OnSceneCaptured(const CapturedScene& scene)
     // Each instance's ID is where its geometries start in m_geometry_starts (the debug views
     // find a hit triangle's place in the positions through it).
     if (m_device.Capabilities().omm_on)
+    {
+        Rhi::ScopedMarker marker(m_device, "RT: opacity micromaps");
         BakeOpacity(scene, alpha);
+    }
     std::vector<Rhi::RayInstance> instances;
     m_geometry_starts.clear();
     auto add = [&](Rhi::AccelerationStructure& blas, const std::vector<Rhi::RayGeometry>& list, uint8_t mask) {
-        if (list.empty() || !m_device.BuildBottomLevel(blas, list, true))
+        if (list.empty())
             return;
+        {
+            Rhi::ScopedMarker marker(m_device, mask == 1 ? "RT: scene BLAS (opaque)" : "RT: scene BLAS (alpha-tested)");
+            if (!m_device.BuildBottomLevel(blas, list, true))
+                return;
+        }
         Rhi::RayInstance instance;
         instance.blas = &blas;
         instance.mask = mask;
@@ -1946,7 +1954,13 @@ Rhi::Texture* RtScene::OnSceneCaptured(const CapturedScene& scene)
     add(*m_blas_alpha, alpha, 2);
     if (m_static_cache || m_view == DebugView::Cache || m_view == DebugView::Behind)
         UpdateStaticCache(scene, instances);
-    if (instances.empty() || !m_device.BuildTopLevel(*m_tlas, instances))
+    bool tlas_built = false;
+    if (!instances.empty())
+    {
+        Rhi::ScopedMarker marker(m_device, "RT: scene TLAS");
+        tlas_built = m_device.BuildTopLevel(*m_tlas, instances);
+    }
+    if (!tlas_built)
     {
         m_built = false;
         return nullptr;
@@ -2195,7 +2209,13 @@ void RtScene::UpdateStaticCache(const CapturedScene& scene, std::vector<Rhi::Ray
             g.vertex_count = it->second.vertex_count;
             list.push_back(g);
         }
-        if (list.empty() || !m_device.BuildBottomLevel(*c->blas, list, false))
+        bool built = false;
+        if (!list.empty())
+        {
+            Rhi::ScopedMarker marker(m_device, "RT: static cache BLAS (rebuilt)");
+            built = m_device.BuildBottomLevel(*c->blas, list, false);
+        }
+        if (!built)
             FreeChunk(i);
         rebuilt++;
     }
@@ -2264,7 +2284,12 @@ void RtScene::MakeChunk(const CapturedScene& scene, const std::vector<const Capt
         chunk->draws.push_back(d->identity);
         at += d->vertex_count;
     }
-    if (!m_device.BuildBottomLevel(*chunk->blas, list, false))
+    bool built = false;
+    {
+        Rhi::ScopedMarker marker(m_device, "RT: static cache BLAS");
+        built = m_device.BuildBottomLevel(*chunk->blas, list, false);
+    }
+    if (!built)
         return;
     at = 0;
     for (const CapturedDraw* d : taken)

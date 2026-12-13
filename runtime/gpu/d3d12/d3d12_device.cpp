@@ -318,6 +318,7 @@ namespace
         ComPtr<ID3D12PipelineState> state;
         ComPtr<ID3D12RootSignature> root; // fixed bindings (CreateFixedComputePipeline) only
         uint32_t textures = 0, storage_textures = 0;
+        std::string name; // for the debug-marker check (CheckMarked)
     };
 
     // Compute root parameters (Rhi::ComputeBindings).
@@ -1660,13 +1661,26 @@ namespace
         void PushMarker(const char* name) override
         {
             if (EnsureOpen())
+            {
                 PIXBeginEvent(m_list.Get(), name);
+                m_marker_depth++;
+            }
         }
 
         void PopMarker() override
         {
             if (m_open)
                 PIXEndEvent(m_list.Get());
+            if (m_marker_depth > 0)
+                m_marker_depth--;
+        }
+
+        // Every ray-tracing, denoiser and upscaler dispatch sits inside a debug marker (CLAUDE.md
+        // §14): one that does not is logged once by name.
+        void CheckMarked(const std::string& what)
+        {
+            if (m_marker_depth == 0 && m_unmarked.insert(what).second)
+                LOG_GPU(WARN, "GPU work outside a debug marker: %s", what.empty() ? "(unnamed)" : what.c_str());
         }
 
         bool Resize(uint32_t width, uint32_t height) override
@@ -2669,6 +2683,7 @@ namespace
             build.Inputs = inputs;
             build.DestAccelerationStructureData = a.buffer->GetGPUVirtualAddress();
             build.ScratchAccelerationStructureData = a.scratch->GetGPUVirtualAddress();
+            CheckMarked("acceleration structure build: " + std::string(a.name.begin(), a.name.end()));
             m_list4->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
             // The structure is read by the next build (TLAS) or trace only after this one ends.
             D3D12_RESOURCE_BARRIER b{};
@@ -2901,6 +2916,7 @@ namespace
                     WriteCachedShader(file, bytecode);
             }
             auto p = std::make_unique<D3D12ComputePipeline>();
+            p->name = name != nullptr ? name : "";
             p->state = ComputeState(m_compute_root.Get(), m_compute_root_hash, m_compute_root_blob, bytecode.data(), bytecode.size());
             if (p->state == nullptr)
             {
@@ -3003,6 +3019,7 @@ namespace
         {
             if (!BindCompute(bindings))
                 return;
+            CheckMarked(static_cast<D3D12ComputePipeline&>(pipeline).name);
             m_list->SetPipelineState(static_cast<D3D12ComputePipeline&>(pipeline).state.Get());
             m_list->Dispatch(x, y, z);
             m_current_pipeline = nullptr; // the next draw sets its graphics pipeline again
@@ -3016,6 +3033,7 @@ namespace
         public:
             ComPtr<ID3D12StateObject> state;
             ComPtr<ID3D12Resource> table;
+            std::string name; // for the debug-marker check (CheckMarked)
         };
 
         std::unique_ptr<Rhi::ComputePipeline> CreateRayGenPipeline(const std::string& hlsl, const char* name, std::string& error) override
@@ -3057,6 +3075,7 @@ namespace
             };
             D3D12_STATE_OBJECT_DESC desc{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE, UINT(std::size(subobjects)), subobjects};
             auto p = std::make_unique<D3D12RayGenPipeline>();
+            p->name = name != nullptr ? name : "";
             if (FAILED(m_device5->CreateStateObject(&desc, IID_PPV_ARGS(&p->state))))
             {
                 error = "CreateStateObject failed";
@@ -3103,6 +3122,7 @@ namespace
             d.Width = width;
             d.Height = height;
             d.Depth = 1;
+            CheckMarked(p.name);
             m_list4->DispatchRays(&d);
             m_current_pipeline = nullptr; // the next draw sets its graphics pipeline again
         }
@@ -3167,6 +3187,7 @@ namespace
             rs.NumStaticSamplers = desc.sampler_count;
             rs.pStaticSamplers = samplers;
             auto p = std::make_unique<D3D12ComputePipeline>();
+            p->name = desc.name != nullptr ? desc.name : "";
             ComPtr<ID3DBlob> blob, errors;
             if (FAILED(D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
             {
@@ -3263,6 +3284,7 @@ namespace
                 m_list->SetComputeRootConstantBufferView(0, m_frames[m_frame_slot].upload_gpu);
             if (count != 0)
                 m_list->SetComputeRootDescriptorTable(1, {m_srv_heap->GetGPUDescriptorHandleForHeapStart().ptr + uint64_t(first) * m_srv_size});
+            CheckMarked(p.name);
             m_list->SetPipelineState(p.state.Get());
             m_list->Dispatch(x, y, z);
             m_current_pipeline = nullptr; // the next draw sets its graphics pipeline again
@@ -4985,6 +5007,8 @@ namespace
         uint64_t m_slot_waits = 0;
         bool m_slot_timeout_logged = false;
         Rhi::D3D12::RadianceCacheBackend* m_radiance_backend = nullptr; // the live NRC cache's, if any
+        int m_marker_depth = 0;              // debug markers open in the command list
+        std::unordered_set<std::string> m_unmarked; // work already logged as outside a marker (CheckMarked)
         UINT SwapChainFlags() const
         {
             return DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (m_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
