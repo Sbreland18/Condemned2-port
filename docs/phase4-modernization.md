@@ -198,11 +198,11 @@ accepted and ignored in old `graphics.ini` files.
   false…)" at start, "MotionBlur off…" and "Bloom off…" when the level's post-processing is built.
 - `Bloom = off` alone (`build\p33`): the frame loses two pixel shaders (9E7BD2234A2A3B6B,
   FE0676FB98502008), the glow passes; the picture is a little darker (mean 25.6 → 25.0).
-- `MotionBlur = off` alone (`build\p34`), turning with the right stick at 192�194 s: the
-  frame loses the two after-image passes (9E7BD2234A2A3B6B, FE0676FB98502008) and the turn is
-  sharp where the default smears it; the composite that reads the velocity buffer
+- `MotionBlur = off` alone (`build\p34`): the frame loses the two after-image passes
+  (9E7BD2234A2A3B6B, FE0676FB98502008); the composite that reads the velocity buffer
   (588AB6418675A652) still runs, and the picture is not darker (mean 22.0 / 23.6 on / off on
-  slightly different views).
+  slightly different views). (Correction: the right-stick input at 192�194 s came before the
+  player has control, so those frames were still; the blur itself was not compared on screen.)
 - A first version set `MotionBlur_Enable` to 0: that also leaves out the composite and three
   more passes (128B620693DC07F3, 588AB6418675A652, A4FF4CF49A3FD68F). The blur strength
   (`MotionBlur_Scale`) is zeroed instead, so the rest of the chain stays as the game has it.
@@ -259,3 +259,47 @@ and listed in the case-file overlay (F4, or Back + L3). The 14 multiplayer-only 
   call (`sub_82433B28` → XGI 0xB0008) was checked from its code, not seen firing; the handler is
   the one the store and pop-up use.
 - The pause-menu Achievements button belongs to the Scaleform menu work (milestone 8).
+
+## Milestone 6a: scene camera (inputs for upscalers, frame generation and ray tracing)
+
+**What it does.** Hands the renderer the player's camera of each frame (world-to-clip,
+view-to-clip, eye), from which the scene buffers export linear depth, normals and motion vectors
+(`runtime/gpu/scene_buffers.h`, carried over from the Condemned port) for DLSS / FSR / XeSS,
+frame generation and Phase 5.
+
+**How** (`patches/scene_camera.cpp`).
+- The shader-parameter names Condemned used are in Condemned 2's `.rdata` with a `k_` prefix
+  (`k_mObjectToClip` at 0x82092D54, `k_mObjectToClip_Previous`, `k_mObjectToWorld`,
+  `k_fScene_NearZ`, `k_vObjectSpaceEyePos`). Their live records (dumped at run time:
+  name pointer +4, value +28) are `k_mObjectToClip` 0x82926140, `k_mObjectToClip_Previous`
+  0x8292619C, `k_mObjectToWorld` 0x829261F8.
+- The code that writes both `k_mObjectToClip` and `k_mObjectToWorld` is `sub_8213F3C8(r3, mode
+  r4, object transform r5, r6, render context r7)`, the counterpart of Condemned's
+  `sub_822AB060`: mode 0 `mObjectToClip = sub_8212BE98(context+520, r5)`, mode 1
+  `mObjectToClip = context+520` (`addi r4,r31,520 / ... / bl 0x8255d270`), mode 2
+  `context+456`; the eye at context+324 (`addi r4,r31,324 / bl 0x8213fcd0`).
+- The hook keeps, per frame, the world-to-clip matrix that drew the most objects (modes 0 and
+  1) and hands it to `Video::SetSceneCamera`. Each frame draws the first-person arms first, with
+  their own camera (near plane 0.01, the same rotation, the eye away from the level), then the
+  player's view.
+
+**Verified** (RTX 5090, D3D12, Rock Bottom, `build\p37*`, scratch saves):
+- "Scene camera: frame 9831, 24 objects (context 4010F200), eye (555.05, 592.64, 8410.81),
+  near plane 2.200", view-to-clip `0.5951 0 0 0 | 0 1.4281 0 0 | 0 0 1 -2.2 | 0 0 1 0`;
+  "Scene buffers: first export in frame 9828 ... near plane 2.200".
+- `--scene-view depth`: linear depth matches the scene (alley walls 1.5 m, far end 12 m read
+  back from the view's log scale).
+- `--scene-view reprojection` while walking forward (window time 211.5 s): near black apart from
+  falling snow (it moves on its own), so the camera motion vectors match the picture.
+- While turning (213.6 s) the frame is mostly dark too. The right edge is bright where the turn
+  shows the level for the first time: that area has no earlier frame to compare with.
+- A trace of every camera, every 30 frames, showed one camera leading each frame while walking.
+  The rotation changed only during the right-stick turn.
+
+**Limits:**
+- Per-object motion (`object_motion_shader`) is the Condemned port's: it reprojects each
+  object's vertices with the previous frame's constants. Moving characters were not checked
+  yet; Rock Bottom's opening has none in reach.
+- Capture times (`--capture-output`) count from the window opening, about 3 s after the replay
+  clock (`--replay-input`, from process start). Earlier milestone notes that put the two side
+  by side are corrected above.
