@@ -23,3 +23,10 @@ CMake rewrote `Condemned2Recomp.dir/cmake_pch.hxx` without changing its mtime, s
 build tree reused the stale PCH and rebuilt 0 of the generated TUs. After pulling ee2f38a or later,
 touch that file or reconfigure into a fresh tree (this includes the launcher's build folder). Later
 edits to `indirect_call.h` are tracked by the PCH's own dependency file.
+
+## NVIDIA driver rollback (2026-12-13)
+
+Before the SM 6.10 developer driver: the installed driver is 621.24 (Windows driver 32.0.16.2124,
+Nov 2026), kept in the driver store as `oem170.inf` (`pnputil /enum-drivers`). The owner chose to
+roll back through Device Manager > display adapter > Driver > Roll Back Driver, not a
+downloaded installer (621.24 is no longer on NVIDIA's RTX 5090 download list).

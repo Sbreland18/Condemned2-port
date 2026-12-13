@@ -38,6 +38,6 @@
 | AMD Anti-Lag 2 (and Anti-Lag 2 frame types with FSR FG), XeLL without frame generation: need AMD / Intel GPUs | Phase 4 | open (no hardware) | |
 | FSR Ray Regeneration and FSR 4 (RX 9000 only): untested on the RTX 5090 | open: needs AMD hardware | Phase 5 milestone 7 |
 | DXR 1.2 in a heavier scene: SER cost 9% of GPU time in Rock Bottom; micromaps found no alpha-tested geometry there. Measure both in a later level (fences, foliage, more lights) | open | Phase 5 milestone 8 |
-| SM 6.10 LinAlg self-test: compiles for cs_6_10, not run (driver reports shader model 6.9, no LinAlg tier). Needs an SM 6.10 driver: owner to approve the install | open: owner | Phase 5 milestone 9 |
+| SM 6.10 LinAlg self-test: compiles for cs_6_10, not run (driver reports shader model 6.9, no LinAlg tier). Needs NVIDIA's developer driver 635.05 (developer.nvidia.com, Developer Program sign-in; the Agility SDK 1.621 post links it). Owner approved the install on 2026-12-13, then deferred it while away. Rollback: Device Manager Roll Back Driver to 621.24 (oem170.inf) | open: deferred by the owner | Phase 5 milestone 9 |
 | Neural textures on Vulkan (reported unavailable) and on AMD / Intel GPUs (DP4a decode, BC7 encode) | open: needs work / hardware | Phase 5 milestone 9 |
 | NRC in presets: works (160 fps with path tracing) but adds little in Rock Bottom; no preset turns it on. Recheck in a level lit less by baked maps | open: owner question | Phase 5 milestone 9 |

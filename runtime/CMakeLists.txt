@@ -761,6 +761,16 @@ add_test(NAME graphics_preset COMMAND GraphicsPresetTest)
 # the executable (build output, never committed). Without the game data or Python the
 # game runs with its original Options page.
 find_package(Python3 COMPONENTS Interpreter)
+# tools/xex_unpack.py, the cross-platform stand-in for XexTool (CLAUDE.md §10): its AES against
+# FIPS-197 / SP 800-38A always, and its output against default_unpacked.xex's SHA-256
+# (docs/phase0.md) when the player's default.xex is here (77 = skipped otherwise).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME xex_unpack_aes COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/xex_unpack.py" --self-test)
+    add_test(NAME xex_unpack_matches_xextool
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/xex_unpack.py" --check
+                "${CONDEMNED2_DATA_DIR}/game/default.xex" E56BC0089E9614A03D1BC9CA4AF14BF41B18ADC4F69C4EA8762AD5C92DADEDAA)
+    set_tests_properties(xex_unpack_matches_xextool PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 set(CONDEMNED2_LAYER0 "${CONDEMNED2_DATA_DIR}/extracted/Layer0.Arch00")
 if(Python3_Interpreter_FOUND AND EXISTS "${CONDEMNED2_LAYER0}")
     set(CONDEMNED2_MENU_PACKAGE "${CMAKE_CURRENT_BINARY_DIR}/mods/global/ui/XUI/assets.xzp")
