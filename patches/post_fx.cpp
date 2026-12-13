@@ -15,7 +15,8 @@
 // - sub_821833D0(console r3, name r4, float* value r5): the console's read by name (vtable +496
 //   of the console object 0x828E2EA4, reached through 0x82970500). The post-processing setup
 //   reads MotionBlur_Enable (lr 822D9354) and HDR_Glow (lr 8212D4DC) through it every time it
-//   builds its passes.
+//   builds its passes, then MotionBlur_Scale (lr 8212D620), MotionBlur_AfterImage (8212D640) and
+//   MotionBlur_AfterImageHDR (8212D660).
 // - sub_82112410(database r3, record r4, name r5, index r6, default r7): the game database's
 //   bool field read by name (vtable +236 of the database object at 0x82966BA8); it hashes the
 //   name and calls sub_82112478. The player's head bob reads the field UseHeadBob through it
@@ -80,11 +81,13 @@ PPC_FUNC(sub_821833D0)
         return;
     const Port::Config& c = Port::Config::Get();
     const char* name = GuestString(base, name_address);
-    if (!c.motion_blur && strcmp(name, "MotionBlur_Enable") == 0)
+    if (!c.motion_blur && strcmp(name, "MotionBlur_Scale") == 0)
     {
+        // Not MotionBlur_Enable: with it 0 the game also leaves out the glow passes, built in
+        // the same chain. The blur's strength reads as 0 instead.
         PPC_STORE_U32(out, 0); // 0.0f
         static std::atomic<bool> once{false};
-        LogOnce(once, "Effects: MotionBlur off (MotionBlur_Enable read as 0, sub_821833D0)");
+        LogOnce(once, "Effects: MotionBlur off (MotionBlur_Scale read as 0, sub_821833D0)");
     }
     else if (!c.bloom && strcmp(name, "HDR_Glow") == 0)
     {

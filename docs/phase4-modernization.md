@@ -185,8 +185,9 @@ accepted and ignored in old `graphics.ini` files.
   creating it with the default when it does not exist (console vtable +300 find, +316 create).
   Off-toggles change the default: `LetterBoxDisabled` 1, `CamDamage` 0, `DOFStrength` 0.
 - `sub_821833D0(console, name r4, float* r5)` reads a console variable by name (console object
-  0x828E2EA4, vtable +496). The post-processing setup reads `MotionBlur_Enable` (lr 822D9354)
-  and `HDR_Glow` (lr 8212D4DC) through it; off-toggles write 0 after the read.
+  0x828E2EA4, vtable +496). The post-processing setup reads `MotionBlur_Enable` (lr 822D9354),
+  `HDR_Glow` (lr 8212D4DC) and `MotionBlur_Scale` (lr 8212D620) through it; off-toggles write 0
+  to `HDR_Glow` and `MotionBlur_Scale` after the read.
 - `sub_82112410(database, record, name r5, index, default)` reads a database bool by name
   (database object at 0x82966BA8, vtable +236). The player's head bob reads `UseHeadBob`
   through it (`sub_823E2750` / `sub_823E3650` / `sub_823E42A0`); HeadBob off returns false.
@@ -197,14 +198,19 @@ accepted and ignored in old `graphics.ini` files.
   false…)" at start, "MotionBlur off…" and "Bloom off…" when the level's post-processing is built.
 - `Bloom = off` alone (`build\p33`): the frame loses two pixel shaders (9E7BD2234A2A3B6B,
   FE0676FB98502008), the glow passes; the picture is a little darker (mean 25.6 → 25.0).
-- `MotionBlur = off` alone (`build\p34`): the frame loses five (128B620693DC07F3,
-  588AB6418675A652 — the composite that reads the velocity buffer — 9E7BD2234A2A3B6B,
-  A4FF4CF49A3FD68F, FE0676FB98502008); the overall brightness is unchanged (mean 25.6).
+- `MotionBlur = off` alone (`build\p34`), turning with the right stick at 192�194 s: the
+  frame loses the two after-image passes (9E7BD2234A2A3B6B, FE0676FB98502008) and the turn is
+  sharp where the default smears it; the composite that reads the velocity buffer
+  (588AB6418675A652) still runs, and the picture is not darker (mean 22.0 / 23.6 on / off on
+  slightly different views).
+- A first version set `MotionBlur_Enable` to 0: that also leaves out the composite and three
+  more passes (128B620693DC07F3, 588AB6418675A652, A4FF4CF49A3FD68F). The blur strength
+  (`MotionBlur_Scale`) is zeroed instead, so the rest of the chain stays as the game has it.
 - Builds: 0 warnings; ctest passes on both builds.
 
 **Limits:**
-- `MotionBlur = off` also drops the glow passes, because the game builds them in the same chain;
-  its picture brightness matches the default.
+- `Bloom = off` also leaves out the two after-image passes (the glow feeds the motion trail), so
+  fast turns smear a little less with it.
 - HeadBob, CameraShake, DepthOfField and Letterbox were checked through the values the game
   reads, not on screen: Rock Bottom's opening has no hit, no scripted letterbox scene and no
   depth-of-field shot reachable by the scripted input. The melee-hit camera kick
