@@ -1138,6 +1138,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // HUD's; the first in a tile copies the picture before it (element_masks.h).
     if (m_scene_resolved && desc.write_mask != 0 && Port::Config::Get().MasksWanted())
         m_masks.NoteDraw(*m_rt, scissor, reads_resolved);
+    // Photo Mode with the HUD hidden: the HUD's draws (as the element masks find them) are left out.
+    if (m_scene_resolved && desc.write_mask != 0 && !reads_resolved && Port::Photo::HideHud())
+        return; // VERIFIED_NOOP: Photo Mode hides the HUD; these draws are only the HUD.
     if (motion)
     {
         m_device->SetRenderTargets(*m_rt, *m_object_motion_rt, m_depth.get());

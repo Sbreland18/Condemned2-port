@@ -139,8 +139,9 @@ namespace
                              {"Colour filter", "ColorFilter", Store::Graphics,
                               {{"Off", "off"}, {"Protanopia", "protanopia"}, {"Deuteranopia", "deuteranopia"}, {"Tritanopia", "tritanopia"}},
                               "Shifts colours that are hard to tell apart with a colour vision deficiency."},
-                             // Subtitle size and Photo Mode are left out until Condemned 2's hooks
-                             // exist (the subtitle scene and the free camera; docs/open-items.md).
+                             // Subtitle size is left out until Condemned 2 has its hook (docs/open-items.md).
+                             {"Photo Mode", "PhotoMode", Store::Graphics, kOnOff,
+                              "F9, or Back + right stick click, freezes the game and frees the camera."},
                          }});
             p.push_back({"Audio",
                          {
@@ -445,6 +446,37 @@ namespace Port::PcSettings
             Step(row, -1);
         else if (nav == Nav::Right || nav == Nav::Accept)
             Step(row, 1);
+    }
+
+    bool Point(int row, int slot)
+    {
+        if (!g_open || g_capturing)
+            return false;
+        std::lock_guard lock(g_mutex);
+        if (row < 0 || row >= RowCount(g_page) || Row(g_page, row).store == Store::Header)
+            return false;
+        const int new_slot = slot >= 0 && Row(g_page, row).store == Store::Binding ? slot : g_slot;
+        if (row == g_row && new_slot == g_slot)
+            return false;
+        if (row != g_row && slot < 0)
+            g_slot = 0;
+        else
+            g_slot = new_slot;
+        g_row = row;
+        return true;
+    }
+
+    void ShowPage(int page)
+    {
+        if (!g_open || g_capturing)
+            return;
+        std::lock_guard lock(g_mutex);
+        if (page < 0 || page >= int(Pages().size()) || page == g_page)
+            return;
+        g_page = page;
+        g_row = Selectable(g_page, 0, 1);
+        g_slot = 0;
+        g_status.clear();
     }
 
     void Capture(bool mouse, uint32_t code, const std::string& name)

@@ -107,6 +107,10 @@ private:
     // the key that left (Escape, B) does not reach the game as a press.
     bool m_photo_release = false;
     bool m_photo_was_active = false;
+    // Mouse pointing in the port's panels (menu_pointer.h): the mouse was let go when a panel
+    // opened and is taken back when it closes.
+    bool m_panel_was_open = false, m_released_for_panel = false;
+    void PointAt(float x, float y, bool click);
     bool m_last_pad_playstation = false, m_pad_used = false; // UpdatePrompts
     int m_prompts_shown = -1;                                // Port::PromptSet set last, -1 none
     int m_just_connected = -1;

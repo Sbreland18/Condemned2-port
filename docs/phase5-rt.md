@@ -58,3 +58,79 @@ stencil volumes does not apply.
 **Limits:**
 - The directional projector is not traced.
 - No directional or fill light has been seen yet, so their layouts are known from the code only.
+
+## Milestone 2: Photo Mode camera
+
+**What it does.** Photo Mode works in Condemned 2. F9, or Back plus a right-stick click on a pad,
+enters it. Entering freezes the world, pauses audio, and gives the view to a free camera with
+field-of-view zoom, depth of field and a HUD toggle (H). The host side (input, freeze, audio hold,
+depth of field) is carried over from Condemned. What is new are the hooks into Condemned 2.
+`graphics.ini PhotoMode` is on, and its PC Settings row (Effects) is back.
+
+**How:**
+- **Camera** (`patches/photo_mode.cpp`, which quotes the code):
+  - `sub_8212BAB0` sets a camera: the eye at +20, the rotation quaternion at +32, the tangents of
+    the half field of view at +48/52, the viewport at +4..+16, the near plane at +64.
+  - It then calls `sub_8212B010`, which builds the matrices: world to view at +72, view to clip
+    at +120, world to clip at +184.
+  - The hook on `sub_8212B010` swaps in the free camera's eye, rotation and scaled tangents for
+    the main view's build, then puts them back. Only the matrices carry the free view.
+  - The main view is a perspective camera as wide as the render target, with a near plane beyond 1.
+- **Arms:** the first-person arms use the same camera object, rebuilt with a near plane of 0.01.
+  While Photo Mode is on, that build is turned half a turn about the camera's up axis, so the arms
+  fall behind the near plane.
+- **HUD:** the HUD's draws are found by the element-mask rule (after the scene's resolve, a draw
+  that reads no resolved texture) and are skipped on the GPU thread while the HUD is hidden.
+- **Where it can be entered:** only in a level, where a scene camera was seen in the last frame.
+  Condemned's menu flag is never set in Condemned 2.
+
+**Verified** (`build\p48\photo`, walk into Rock Bottom, `--host-key F9@60,F9@195,H@202`):
+- At the main menu: "Photo Mode: not in a level (no scene camera)".
+- In the level:
+  - "Photo Mode: on (world frozen)" and "render-driver client 0 holds".
+  - "free camera from the player's view … (rebuilt rotation matches to 1.000000)" and "view 1
+    built along the free camera's forward axis (-0.939, -0.046, 0.341): agreement 1.00000".
+  - "first-person arms hidden (their camera 82925958, near 0.01, turned away)".
+  - "HUD shown" after H.
+- The captures before and after entering show the same view, the world stopped. The steam
+  particles keep moving, so the particle systems run on another clock.
+- Builds: 0 warnings; ctest passes on both.
+
+**Limits:**
+- Moving and turning the free camera, and zooming, need held keys, a pad or the mouse, which
+  scripted input cannot give. The conversions are Condemned's, checked by the agreement line.
+  Left for the owner to try.
+- Steam particles still animate while the world is frozen.
+
+## Milestone 3: Mouse pointing in PC Settings and the achievement list (owner request)
+
+**What it does.** In the PC Settings page and the achievement list, the mouse now points:
+- hovering selects the row under the cursor;
+- in PC Settings, a click on a page tab shows that page;
+- a click on a value's left or right third steps it back or forward;
+- a click elsewhere on a row changes its value;
+- a click on a binding's input slot waits for a new key.
+
+Opening either panel lets the mouse go (the cursor shows). Closing it takes the mouse back if the
+window has focus. Keys, the wheel and the pad work as before.
+
+**How.**
+- **Recording targets:** as each panel is drawn (GPU thread, `runtime/gpu/achievement_popup.cpp`),
+  it records the rectangles that can be pointed at: tabs, rows, binding slots, value thirds and list
+  rows. They go into `Port::MenuPointer` (`runtime/kernel/menu_pointer.*`), in display pixels.
+- **Looking up the cursor:** the main thread (`HostInput::PointAt`) converts the cursor to fractions
+  of the window and looks it up there. It then calls `PcSettings::Point` / `ShowPage` / `Navigate`
+  or `AchievementList::SetSelected`.
+- **Test input:** `--host-key Mouse:FX:FY@S` and `Click:FX:FY@S` move and click the cursor for
+  scripted tests.
+
+**Verified** (`build\p48\point`, `build\p48\pointach`, 1280x720 window):
+- PC Settings:
+  - hovering at (384, 302) moved the selection from Aspect ratio to Frame rate limit;
+  - a click on the Graphics tab showed Graphics;
+  - a click on the right third of Low latency gave "PC Settings: LowLatency = boost (saved)".
+- Achievement list: hovering at (640, 446) selected Brick Wall.
+- Builds: 0 warnings; ctest passes on both.
+
+**Limits.** At a real desk, where the mouse is captured for play, the release on opening and the
+retake on closing are for the owner to try. Scripted runs start with the mouse free.

@@ -38,7 +38,9 @@
 //   --host-key NAME@S[,NAME@S...]  hand the host input a key press (SDL scancode name, e.g.
 //                      Escape or F4) S seconds after the window opens, as the keyboard would: it
 //                      reaches what the port draws over the game (the achievement list), which
-//                      --press and --replay-input (the title's pads) do not
+//                      --press and --replay-input (the title's pads) do not. Mouse:FX:FY@S
+//                      moves the free cursor to fractions FX, FY of the window; Click:FX:FY@S
+//                      also clicks the left button there (pointing in the port's panels)
 //   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
 //                      at B (for checking PauseOnFocusLoss / BackgroundFrameRate in scripted runs)
 //   --config-dir DIR   read and write graphics.ini, bindings.ini and audio.ini in DIR instead of
@@ -161,6 +163,13 @@ int main(int argc, char** argv)
     double show_achievements_at = -1.0;                          // --show-achievements
     double unfocus_at = -1.0, refocus_at = -1.0;                // --unfocus
     std::vector<std::pair<SDL_Scancode, double>> host_keys;       // --host-key
+    struct HostMouse
+    {
+        double at = 0;
+        float fx = 0, fy = 0;
+        bool click = false;
+    };
+    std::vector<HostMouse> host_mouse; // --host-key Mouse: / Click:
     std::string frame_log;                                        // --frame-log
     for (int i = 1; i < argc;)
     {
@@ -227,6 +236,18 @@ int main(int argc, char** argv)
                 const size_t comma = std::min(list.find(',', at), list.size());
                 const std::string item = list.substr(at, comma - at);
                 const size_t sign = item.find('@');
+                if (sign != std::string::npos && (item.rfind("Mouse:", 0) == 0 || item.rfind("Click:", 0) == 0))
+                {
+                    HostMouse mouse;
+                    mouse.click = item[0] == 'C';
+                    mouse.fx = strtof(item.c_str() + 6, nullptr);
+                    const size_t colon = item.find(':', 6);
+                    mouse.fy = colon < sign ? strtof(item.c_str() + colon + 1, nullptr) : 0.0f;
+                    mouse.at = strtod(item.c_str() + sign + 1, nullptr);
+                    host_mouse.push_back(mouse);
+                    at = comma + 1;
+                    continue;
+                }
                 const SDL_Scancode key = sign == std::string::npos ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(item.substr(0, sign).c_str());
                 if (key == SDL_SCANCODE_UNKNOWN)
                     fprintf(stderr, "--host-key: \"%s\" is not NAME@SECONDS with an SDL key name\n", item.c_str());
@@ -494,6 +515,33 @@ int main(int argc, char** argv)
                 key.key.down = false;
                 input.HandleEvent(key);
                 it = host_keys.erase(it);
+            }
+            else
+                ++it;
+        for (auto it = host_mouse.begin(); it != host_mouse.end();)
+            if (elapsed >= it->at)
+            {
+                int w = 0, h = 0;
+                SDL_GetWindowSize(presenter.Window(), &w, &h);
+                const float x = it->fx * float(w), y = it->fy * float(h);
+                LOG_KERNEL(INFO, "--host-key: mouse %s at (%.0f, %.0f)", it->click ? "click" : "move", x, y);
+                SDL_Event mouse{};
+                mouse.type = SDL_EVENT_MOUSE_MOTION;
+                mouse.motion.x = x, mouse.motion.y = y;
+                input.HandleEvent(mouse);
+                if (it->click)
+                {
+                    mouse = {};
+                    mouse.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    mouse.button.button = SDL_BUTTON_LEFT;
+                    mouse.button.down = true;
+                    mouse.button.x = x, mouse.button.y = y;
+                    input.HandleEvent(mouse);
+                    mouse.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                    mouse.button.down = false;
+                    input.HandleEvent(mouse);
+                }
+                it = host_mouse.erase(it);
             }
             else
                 ++it;

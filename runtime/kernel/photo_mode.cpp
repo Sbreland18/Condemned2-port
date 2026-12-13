@@ -1,5 +1,6 @@
 #include "photo_mode.h"
 #include "game_pause.h"
+#include "kernel_video.h"
 #include "log.h"
 #include "port_config.h"
 
@@ -140,12 +141,13 @@ namespace Port::Photo
         std::lock_guard lock(g_mutex);
         if (g_state == State::Off)
         {
-            // VERIFIED_NOOP: no Condemned 2 hook calls ResolveCamera / HideHud yet (the free
-            // camera is re-derived in Phase 5), so entering would only freeze the world.
-            constexpr bool kCameraHooked = false;
-            if (!kCameraHooked)
+            // In a level only: the scene camera (patches/scene_camera.cpp) was seen in one of
+            // the last frames (menus and loading screens draw no scene).
+            Video::SceneCamera camera;
+            const uint64_t frame = Video::SwapsIssued();
+            if (!Video::GetSceneCamera(frame, camera) && !Video::GetSceneCamera(frame + 1, camera))
             {
-                LOG_PATCH(INFO, "Photo Mode: not available yet (its camera hook comes in Phase 5)");
+                LOG_PATCH(INFO, "Photo Mode: not in a level (no scene camera)");
                 return;
             }
             if (!Config::Get().photo_mode)

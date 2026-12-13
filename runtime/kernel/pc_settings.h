@@ -39,6 +39,12 @@ namespace Port::PcSettings
     void Close();
     bool IsOpen();
     void Navigate(Nav nav);
+    // Main thread, the mouse (runtime/kernel/menu_pointer.h): point at row `row` of the page
+    // shown (slot: a binding's input 0 or 1, or -1 to keep it); section titles are ignored.
+    // False if nothing changed or it cannot be pointed at (also while waiting for a key).
+    bool Point(int row, int slot);
+    // Main thread, the mouse: show page `page`.
+    void ShowPage(int page);
     // Waiting for the key or mouse button of a binding.
     bool Capturing();
     // Main thread, while Capturing: the input pressed (an SDL scancode, or mouse button 1-5).

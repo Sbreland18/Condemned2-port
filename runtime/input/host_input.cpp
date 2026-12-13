@@ -1,5 +1,6 @@
 #include "host_input.h"
 #include "log.h"
+#include "menu_pointer.h"
 #include "pc_settings.h"
 #include "port_config.h"
 
@@ -173,6 +174,50 @@ void HostInput::SetMouseCaptured(bool captured)
     m_look_dx = m_look_dy = 0;
 }
 
+// The mouse at window point (x, y) over a panel (menu_pointer.h): hovering selects what is
+// under it; a click also acts on it (a tab shows its page, a value's arrows step it, a binding's
+// slot waits for a key, a row changes its value).
+void HostInput::PointAt(float x, float y, bool click)
+{
+    int w = 0, h = 0;
+    if (m_window == nullptr || !SDL_GetWindowSize(m_window, &w, &h) || w <= 0 || h <= 0)
+        return;
+    Port::MenuPointer::Hit hit;
+    if (!Port::MenuPointer::Find(x / float(w), y / float(h), hit))
+        return;
+    using Kind = Port::MenuPointer::Kind;
+    if (Port::AchievementList::IsOpen())
+    {
+        if (hit.kind == Kind::ListRow)
+            Port::AchievementList::SetSelected(hit.index);
+        return;
+    }
+    if (!Port::PcSettings::IsOpen() || Port::PcSettings::Capturing())
+        return;
+    using Port::PcSettings::Nav;
+    switch (hit.kind)
+    {
+    case Kind::Page:
+        if (click)
+            Port::PcSettings::ShowPage(hit.index);
+        return;
+    case Kind::Slot:
+        Port::PcSettings::Point(hit.index, hit.slot);
+        if (click)
+            Port::PcSettings::Navigate(Nav::Accept);
+        return;
+    case Kind::Decrease:
+    case Kind::Increase:
+    case Kind::Row:
+        Port::PcSettings::Point(hit.index, -1);
+        if (click)
+            Port::PcSettings::Navigate(hit.kind == Kind::Decrease ? Nav::Left : hit.kind == Kind::Increase ? Nav::Right : Nav::Accept);
+        return;
+    default:
+        return;
+    }
+}
+
 void HostInput::HandleEvent(const SDL_Event& e)
 {
     switch (e.type)
@@ -227,7 +272,12 @@ void HostInput::HandleEvent(const SDL_Event& e)
         return;
     case SDL_EVENT_MOUSE_MOTION:
         if (Port::AchievementList::IsOpen() || Port::PcSettings::IsOpen())
-            return; // the list has the screen; the player's view stays still
+        {
+            // The panel has the screen; the player's view stays still. The free cursor points.
+            if (!m_captured)
+                PointAt(e.motion.x, e.motion.y, false);
+            return;
+        }
         if (m_captured && Port::Photo::Active())
         {
             const float scale = kMouseDegreesPerCount * m_bindings.mouse_sensitivity;
@@ -255,9 +305,20 @@ void HostInput::HandleEvent(const SDL_Event& e)
                     Port::PcSettings::Capture(true, e.button.button, InputName({Control::A, true, e.button.button}));
             }
             else if (e.button.button == SDL_BUTTON_LEFT)
-                Port::PcSettings::Navigate(Port::PcSettings::Nav::Accept);
+            {
+                if (m_captured)
+                    Port::PcSettings::Navigate(Port::PcSettings::Nav::Accept);
+                else
+                    PointAt(e.button.x, e.button.y, true); // what is under the cursor
+            }
             else if (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1)
                 Port::PcSettings::Navigate(Port::PcSettings::Nav::Back);
+            return;
+        }
+        if (Port::AchievementList::IsOpen() && e.button.button == SDL_BUTTON_LEFT)
+        {
+            if (!m_captured)
+                PointAt(e.button.x, e.button.y, true);
             return;
         }
         if (Port::AchievementList::IsOpen() && (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1))
@@ -589,6 +650,20 @@ void HostInput::Update()
         Port::PcSettings::Open();
     UpdatePcSettings(gamepads, now_ns);
     UpdateAchievementList(gamepads, now_ns);
+    // A panel opening lets the mouse go so its cursor can point; closing takes it back.
+    const bool panel_open = Port::AchievementList::IsOpen() || Port::PcSettings::IsOpen();
+    if (panel_open && !m_panel_was_open && m_captured)
+    {
+        SetMouseCaptured(false);
+        m_released_for_panel = true;
+    }
+    else if (!panel_open && m_panel_was_open && m_released_for_panel)
+    {
+        m_released_for_panel = false;
+        if (m_window != nullptr && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_INPUT_FOCUS) != 0)
+            SetMouseCaptured(true);
+    }
+    m_panel_was_open = panel_open;
     UpdatePrompts(gamepads, std::exchange(m_just_connected, -1));
     // In Photo Mode and while the achievement list or PC Settings is open the title sees idle
     // pads (held buttons are released as keystrokes).

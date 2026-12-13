@@ -1,5 +1,6 @@
 // Achievement pop-up (see achievement_popup.h).
 #include "achievement_popup.h"
+#include "menu_pointer.h"
 
 #include "../audio/ui_sound.h"
 #include "achievement_list.h"
@@ -388,12 +389,14 @@ void AchievementList::Build(uint64_t now_ns)
     if (selected >= m_first + visible)
         m_first = selected - visible + 1;
     m_first = std::clamp(m_first, 0, std::max(0, count - visible));
+    std::vector<Port::MenuPointer::Hit> hits; // what the mouse can point at (menu_pointer.h)
     for (int i = m_first; i < std::min(count, m_first + visible); i++)
     {
         const Achievements::Info& a = list[size_t(i)];
         const uint64_t when = Achievements::UnlockTime(a.id);
         const bool got = when != 0;
         const ImVec2 r0(p0.x + m, y + float(i - m_first) * row_h), r1(p1.x - m, r0.y + row_h - 6.0f * scale);
+        hits.push_back({r0.x, r0.y, r1.x, r1.y, Port::MenuPointer::Kind::ListRow, i, 0});
         if (i == selected)
         {
             dl->AddRectFilled(r0, r1, Rgb(kBlood, 0.10f));
@@ -451,8 +454,9 @@ void AchievementList::Build(uint64_t now_ns)
         dl->AddRectFilled(ImVec2(p1.x - m * 0.5f - 2 * scale, bar0), ImVec2(p1.x - m * 0.5f + 2 * scale, bar1), Rgb(kBlood, 0.9f));
     }
     dl->AddText(mono, 13.0f * scale, ImVec2(p0.x + m, p1.y - footer + 8 * scale), Rgb(kAsh, 0.9f),
-                "UP/DOWN  D-PAD  WHEEL: SELECT    PGUP/PGDN  LB/RB: PAGE    F4  ESC  B  RIGHT CLICK: CLOSE");
+                "UP/DOWN  D-PAD  WHEEL  POINT: SELECT    PGUP/PGDN  LB/RB: PAGE    F4  ESC  B  RIGHT CLICK: CLOSE");
     dl->PopClipRect();
+    Port::MenuPointer::SetHits(std::move(hits), io.DisplaySize.x, io.DisplaySize.y);
     dl->AddRect(p0, p1, Rgb(kBlood, 0.45f), 2.0f * scale, 0, 1.0f * scale);
 }
 
@@ -491,7 +495,8 @@ void PcSettingsPanel::Build(uint64_t now_ns)
                           (hh & 0x100) != 0 ? IM_COL32(255, 255, 255, 14) : IM_COL32(0, 0, 0, 36));
     }
 
-    // Header and page strip.
+    // Header and page strip. hits: what the mouse can point at (menu_pointer.h).
+    std::vector<Port::MenuPointer::Hit> hits;
     const float m = 28.0f * scale;
     float y = p0.y + m;
     dl->AddText(mono, 14.0f * scale, ImVec2(p0.x + m, y), Rgb(kAsh, 1), "CONDEMNED 2 // PC PORT");
@@ -520,6 +525,7 @@ void PcSettingsPanel::Build(uint64_t now_ns)
                             Rgb(kBlood, 1), 2.0f * scale);
             }
             dl->AddText(display, tab_size, ImVec2(x, y), on ? Rgb(kPaper, 1) : Rgb(0xCCCCCC, 0.6f), v.pages[i].c_str());
+            hits.push_back({x - 10 * scale, y - 4 * scale, x + s.x + 10 * scale, y + s.y + 4 * scale, Port::MenuPointer::Kind::Page, int(i), 0});
             x += s.x + 34.0f * scale;
         }
         const char* keys = "Q / E  LB / RB";
@@ -556,6 +562,7 @@ void PcSettingsPanel::Build(uint64_t now_ns)
             continue;
         }
         const bool selected = i == v.selected;
+        hits.push_back({r0.x, r0.y, r1.x, r1.y, Port::MenuPointer::Kind::Row, i, 0});
         if (selected)
         {
             dl->AddRectFilled(r0, r1, Rgb(kBlood, 0.14f));
@@ -574,6 +581,7 @@ void PcSettingsPanel::Build(uint64_t now_ns)
             for (int s = 0; s < 2; s++)
             {
                 const ImVec2 s0(value_x + float(s) * (slot_w + 12.0f * scale), r0.y + 5.0f * scale), s1(s0.x + slot_w, r1.y - 5.0f * scale);
+                hits.push_back({s0.x, s0.y, s1.x, s1.y, Port::MenuPointer::Kind::Slot, i, s});
                 const std::string& text = s == 0 ? r.value : r.value2;
                 const bool here = selected && v.slot == s;
                 const bool waiting = here && v.capturing;
@@ -589,6 +597,12 @@ void PcSettingsPanel::Build(uint64_t now_ns)
         }
         const ImVec2 vs = display->CalcTextSizeA(value_size, FLT_MAX, 0, r.value.c_str());
         const float cx = value_x + value_w * 0.5f;
+        if (r.can_change)
+        {
+            // The value's outer thirds step it back and forward (the arrows show on the selected row).
+            hits.push_back({value_x, r0.y, value_x + value_w / 3.0f, r1.y, Port::MenuPointer::Kind::Decrease, i, 0});
+            hits.push_back({value_x + value_w * 2.0f / 3.0f, r0.y, value_x + value_w, r1.y, Port::MenuPointer::Kind::Increase, i, 0});
+        }
         dl->AddText(display, value_size, ImVec2(cx - vs.x * 0.5f, ty), Rgb(selected ? kPaper : 0xCCCCCC, 1), r.value.c_str());
         if (selected && r.can_change)
         {
@@ -615,7 +629,8 @@ void PcSettingsPanel::Build(uint64_t now_ns)
         dl->AddText(mono, 14.0f * scale, ImVec2(p0.x + m, fy + 50.0f * scale), Rgb(kAmber, 1), v.status.c_str());
     dl->AddText(mono, 13.0f * scale, ImVec2(p0.x + m, p1.y - 22.0f * scale), Rgb(kAsh, 0.9f),
                 v.capturing ? "PRESS THE KEY OR MOUSE BUTTON    ESC  B: CANCEL"
-                            : "UP/DOWN: SELECT    LEFT/RIGHT  ENTER  A  CLICK: CHANGE    BACKSPACE  X: UNBIND    ESC  B  RIGHT CLICK: CLOSE");
+                            : "UP/DOWN  POINT: SELECT    LEFT/RIGHT  ENTER  A  CLICK: CHANGE    BACKSPACE  X: UNBIND    ESC  B  RIGHT CLICK: CLOSE");
     dl->PopClipRect();
+    Port::MenuPointer::SetHits(std::move(hits), io.DisplaySize.x, io.DisplaySize.y);
     dl->AddRect(p0, p1, Rgb(kBlood, 0.45f), 2.0f * scale, 0, 1.0f * scale);
 }
