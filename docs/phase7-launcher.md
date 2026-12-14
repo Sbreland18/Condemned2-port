@@ -98,3 +98,21 @@ Cloud Linux run at `21570dd` (Ubuntu 24.04.5, clang 18.1.3; the coordinator's co
 **Limits:**
 - No AppImage was made: appimagetool is a new download, the owner's call (CLAUDE.md §2).
 - The Linux launcher's window was not opened: the cloud container has no display.
+
+## Release v0.1.0 (2026-12-14)
+
+The owner approved the tag v0.1.0 and the appimagetool download.
+- **Tag:** annotated tag `v0.1.0` on `cf19ffe` (a clean tree, equal to origin/main, with no game
+  data in `git ls-files`), pushed. No GitHub Release was made; publishing, hosting and signing are
+  the owner's.
+- **Windows:** `cargo build --release --locked` with 0 warnings; tests 23 passed and 3 ignored; a
+  smoke-test snapshot. `Condemned2Launcher.exe` is 17,705,984 bytes, sha256 `d8a4b35a…8d8e3777`.
+- **Linux** (coordinator, Ubuntu 24.04.5, from the tag): 0 warnings; tests 24 passed and 3 ignored.
+  appimagetool 1.9.1 made `Condemned2Launcher-x86_64.AppImage`, 11,717,112 bytes, sha256
+  `37190c90…199167c7`.
+  - Smoke test under Xvfb: the window and the install dialog open, and the diagnostic reports no
+    Vulkan GPU (the container has none).
+  - Run-time requirement found there: `libxkbcommon-x11` (Debian/Ubuntu `libxkbcommon-x11-0`),
+    now named in the script header and on the download page.
+- **`SHA256SUMS`** (both files, `sha256sum -c` format) is in `launcher/dist/v0.1.0/`
+  (git-ignored), beside the `.exe`.

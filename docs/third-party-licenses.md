@@ -367,3 +367,9 @@ and `tools/` are pinned to a commit; none of them is modified unless stated.
 SDL3 (`runtime/thirdparty/SDL`, zlib license), XenonRecomp and XenosRecomp (`tools/`, MIT,
 forks on branch `condemned`) and their own third-party code keep the licenses in their
 repositories.
+
+## Packaging tools (not shipped as separate files)
+
+| Tool | Version | SHA-256 | Licence | Use |
+|---|---|---|---|---|
+| appimagetool (`appimagetool-x86_64.AppImage`, GitHub release 1.9.1, not "continuous") | 1.9.1 | ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 | MIT; the type2 runtime it embeds in the AppImage is MIT | Made `Condemned2Launcher-x86_64.AppImage` for v0.1.0 (owner approved the download, 2026-12-14), in the coordinator's cloud Linux container |
