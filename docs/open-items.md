@@ -51,5 +51,5 @@
 | AppImage: needs appimagetool (new download, owner approval) | open | Phase 7 milestone 3 |
 | Add to Steam on a real Steam install (Steam closed, backup kept) | owner | Phase 7 |
 | Linux one-click build with the game and the Linux launcher window | open: needs hardware | Phase 7 |
-| Photo Mode row in the pause menu (owner's request after Phase 7) | open: the pause movie has no spare row (Exit carries Achievements); a second row needs the movie to grow (text field, frame, Up / Down / A in every pause mode). Waiting for the owner's choice | Phase 5 milestone 11 |
+| Photo Mode row in the pause menu (owner's request after Phase 7) | closed: a seventh row made by the menu sprite's own timeline (a new frame, field and splat from bytes freed in the sprite's tag headers), Up / Down / A in the single-player menu; A starts Photo Mode through a PlaySound mark. Keyboard and a real controller for the owner to try | Phase 5 milestone 12 |
 | PC Settings Ray Tracing page with a real controller, and on AMD / Intel GPUs | open: scripted pad (`Pad:`) and NVIDIA only | Phase 5 milestone 11 |

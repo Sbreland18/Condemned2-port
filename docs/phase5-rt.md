@@ -560,3 +560,67 @@ Start > Options > PC Settings):
 - Rendering tier, SER, opacity micromaps, neural textures, DLSS 5 and the mod packs apply at the next
   start; the rows say so.
 - FSR Ray Regeneration and the AMD-only greying are untested here (no AMD GPU).
+
+## Milestone 12: Photo Mode row in the pause menu
+
+**What it does.** This was the owner's request: "I would like photo mode to be an option available in
+the games pause menu to initiate". With `PhotoMode = on` (and `AchievementsInPauseMenu = on`, whose
+edit it builds on), the single-player pause menu has a **Photo Mode** row under Achievements, in the
+game's own row style: grey text, white with the bullseye and a blood splat when selected, and its own
+tooltip ("Look around the paused scene with a free camera."). Up / Down pass through it (Up from Resume
+wraps to it, Down from it wraps to Resume). A on it, or Enter, starts Photo Mode. Leaving Photo Mode
+(F9, Esc, Back + right stick) shows the menu again with the cursor still on the row. With
+`PhotoMode = off` the menu is as before.
+
+**How** (`patches/pause_menu.cpp`, tables from `tools/pause_photo_row.py` in
+`patches/pause_photo_row.inc`; the tool's header explains each edit). No game file changes on disk;
+each piece is edited in memory when the archive reader hands out its chunk, only if it hashes to the
+owner's copy, and only after the pieces before it.
+- This Scaleform build has no `createTextField` or `TextFormat` (the xex has neither name), so the row
+  is made as the menu makes its own: by the menu sprite's timeline, one frame per selected row.
+  - **Art movie, menu sprite 424** (`RebuildArt`): 57 of its tags use the 6-byte tag header for a body
+    under 63 bytes. Written with the 2-byte header, they free the bytes for the port's tags: the
+    row's splat `menuFX10` in frame 1 (placed as menuFX2-7 are, alpha x0, reset in frame 4), the
+    row's field `photo_txf` in frame 4 (a copy of the Achievements field, 70 units lower), a
+    frame script that sets its text, a new frame `photo` after `exit` (photo_txf white, exit_txf
+    grey), and their removal in frame 10, where the sprite removes the rows. The sprite counts 13
+    frames. The game's own tags are moved at run time, not stored; the result must hash to the
+    generator's.
+  - **Code movie, CPauseMenu**: Init's PC alive branch sets `m_FrameLabels[10] = 'photo'` and the
+    tooltip, and makes an empty clip whose `onEnterFrame` runs `ShowHideMenuOptions` (which animates
+    the blood splats) and the hover sound when the focus arrives at the row, as the other row
+    frames' scripts do. BloodSplatAnimate's loop runs to menuFX10. HandleKeyDown's Up / Down go
+    through focus 10. The bullseye follows by itself: the menu moves it to `m_mcMenu[label + '_txf']`.
+  - **A on the row** calls `Global.PlaySound` with the tooltip key. The hook on its native
+    (`sub_822F3AB0`) starts Photo Mode for that key. The Achievements row's `Global.Exit` could
+    not be reused: its ActionScript wrapper passes no arguments (r6 = 0), so the rows can't be told
+    apart there.
+- Two debugging aids came out of it:
+  - `CONDEMNED2_AS_LOG=1` logs the movies' ActionScript traces and errors to the port log
+    (`patches/scaleform_log.cpp`; hooks on the GFx log calls `sub_8225DCF0`, `sub_82292ED0`,
+    `sub_8225DD68`), at most 2,000 lines.
+  - `--host-key Pad:` now reaches the game with no controller connected (user 0 always takes the
+    scripted pad buttons, `runtime/input/host_input.cpp`).
+
+**Verified** (RTX 5090, D3D12, 1728x720 window, scratch folders `build\p81\*`, replay into Rock Bottom,
+Start at 226 s):
+- The title's pad (`pr17`, `--replay-input`): Down x6 from Resume reaches Achievements, then the row
+  (white, bullseye, splat; the tooltip changes). Up goes back to Achievements, Down to the row again;
+  A logs "Pause menu: Photo Mode chosen", "Photo Mode: on (world frozen)". Every row keeps its own
+  splat (`s-223.5` … `s-236.5`).
+- Host controller (`pad1`, `--host-key Pad:`): Up from Resume to the row, Up to Achievements, Down to
+  the row, A: Photo Mode on at 230.56 s. Esc at 232.55 s: "Photo Mode: off", and the menu is back
+  with the cursor on the row. Down to Resume; RB shows the Combos tab without the row, LB brings the
+  menu back with it.
+- `PhotoMode = off` (`off1`): six rows as before; A on Achievements still opens the achievement list.
+- No ActionScript errors with `CONDEMNED2_AS_LOG=1` (`pr10`–`pr14`).
+- Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
+
+**Limits.**
+- The row is in the single-player pause menu (the PC alive branch). The death and Fight Club
+  challenge pause menus are unchanged.
+- The keyboard reaches the game as the same pad buttons (Up / Down / Return are D-pad Up / Down and
+  A), but scripted runs can't hold real keys (`--host-key` keys are events, the bindings read the key
+  state), so the keyboard path is for the owner to try, as is a real controller.
+- The edits are bound to the owner's copy of `interface\common.bndl`; another copy skips the row with
+  a warning ("the … piece differs from the known copy").

@@ -176,9 +176,12 @@ PPC_FUNC(sub_821C3C58)
             __imp__sub_821C3C58(ctx, base);
             return;
         }
-    // The Options menu's PC Settings row (patches/pc_settings_menu.cpp): the text itself.
+    // The Options menu's PC Settings row (patches/pc_settings_menu.cpp) and the pause menu's
+    // Photo Mode tooltip (patches/pause_menu.cpp): the text itself.
     if (key != 0 && out != 0 && size != 0)
-        if (const char* text = MenuPatches::PcSettingsText(base + key); text != nullptr)
+        if (const char* text = MenuPatches::PcSettingsText(base + key) != nullptr ? MenuPatches::PcSettingsText(base + key)
+                                                                                 : MenuPatches::PauseMenuText(base + key);
+            text != nullptr)
         {
             uint32_t n = 0;
             for (; text[n] != 0 && n + 1 < size; n++)

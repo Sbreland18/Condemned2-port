@@ -696,7 +696,7 @@ void HostInput::Update()
     for (uint32_t user = 0; user < kUsers; user++)
     {
         Kernel::PadState s;
-        if (m_pads[user] != nullptr && !photo)
+        if ((m_pads[user] != nullptr || user == 0) && !photo) // user 0: also --host-key Pad: with no pad
             s = gamepads[user];
         if (user == 0 && !photo)
         {

@@ -11,6 +11,8 @@ namespace MenuPatches
     void PauseMenuChunk(uint8_t* data, uint32_t length);
     // Pause menu: the game's text key to translate instead of `key` (a guest string), or nullptr.
     const char* PauseMenuKey(const uint8_t* key);
+    // The translator's text for the pause menu's own keys (the Photo Mode row's tooltip), or null.
+    const char* PauseMenuText(const uint8_t* key);
     // patches/pc_settings_menu.cpp: the text for a movie text key the PC Settings row replaces
     // ("#IDS_Device", "#IDS_Device_TOOLTIP"), or nullptr.
     const char* PcSettingsText(const uint8_t* key);
