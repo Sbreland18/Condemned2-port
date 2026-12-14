@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <vector>
 
 namespace
 {
@@ -38,13 +39,31 @@ namespace
         {"\\device\\cdrom0", false},
     };
 
+    // A guest path's components: split on '\\' and '/', empty and "." parts dropped.
+    std::vector<std::string> Components(const std::string& rest)
+    {
+        std::vector<std::string> parts;
+        size_t at = 0;
+        while (at <= rest.size())
+        {
+            const size_t end = rest.find_first_of("\\/", at);
+            std::string part = rest.substr(at, end == std::string::npos ? std::string::npos : end - at);
+            if (!part.empty() && part != ".")
+                parts.push_back(std::move(part));
+            if (end == std::string::npos)
+                break;
+            at = end + 1;
+        }
+        return parts;
+    }
+
     // Strip `n` prefix characters and leading separators; refuse '..'.
     bool Remainder(const std::string& path, size_t n, const std::string& guest_path, std::string& rest)
     {
         rest = path.substr(n);
         while (!rest.empty() && rest.front() == '\\')
             rest.erase(rest.begin());
-        for (const auto& part : std::filesystem::path(rest))
+        for (const std::string& part : Components(rest))
         {
             if (part == "..")
             {
@@ -53,6 +72,51 @@ namespace
             }
         }
         return true;
+    }
+
+#ifndef _WIN32
+    // The host's case-sensitive file systems: a directory's names by their lower case, read
+    // again when a name is not found (files the game writes appear later).
+    std::mutex g_names_mutex;
+    std::map<std::string, std::map<std::string, std::string>> g_names; // directory -> lower -> real
+
+    std::string FindName(const std::filesystem::path& dir, const std::string& name)
+    {
+        std::error_code ec;
+        if (std::filesystem::exists(dir / name, ec))
+            return name;
+        const std::string lower = Lower(name);
+        std::lock_guard lock(g_names_mutex);
+        auto& names = g_names[dir.string()];
+        if (auto it = names.find(lower); it != names.end() && std::filesystem::exists(dir / it->second, ec))
+            return it->second;
+        names.clear();
+        for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+        {
+            const std::string real = it->path().filename().string();
+            names.emplace(Lower(real), real);
+        }
+        if (auto it = names.find(lower); it != names.end())
+            return it->second;
+        return name; // not there (yet): the guest's spelling, for a file about to be made
+    }
+#endif
+
+    // root joined with a guest path's remainder ('\\' or '/' separated), component by component.
+    // On Windows the file system ignores case; elsewhere each component takes the spelling of an
+    // existing entry that matches it ignoring ASCII case.
+    std::filesystem::path Join(const std::filesystem::path& root, const std::string& rest)
+    {
+        std::filesystem::path out = root;
+        for (const std::string& part : Components(rest))
+        {
+#ifdef _WIN32
+            out /= part;
+#else
+            out /= FindName(out, part);
+#endif
+        }
+        return out;
     }
 }
 
@@ -113,10 +177,8 @@ namespace Vfs
     {
         if (g_mods_dir.empty() || relative.empty())
             return false;
-        std::string rest = relative;
-        std::replace(rest.begin(), rest.end(), '/', '\\');
         std::error_code ec;
-        return std::filesystem::is_regular_file(g_mods_dir / rest, ec);
+        return std::filesystem::is_regular_file(Join(g_mods_dir, relative), ec);
     }
 
     std::filesystem::path SaveDirectory()
@@ -160,7 +222,7 @@ namespace Vfs
                 std::string rest;
                 if (!Remainder(p, colon + 1, guest_path, rest))
                     return false;
-                host = rest.empty() ? it->second : it->second / rest;
+                host = Join(it->second, rest);
                 if (writable != nullptr)
                     *writable = true;
                 return true;
@@ -178,11 +240,11 @@ namespace Vfs
             if (m.writable)
             {
                 const std::filesystem::path save = SaveDirectory();
-                host = rest.empty() ? save : save / rest;
+                host = Join(save, rest);
             }
             else
             {
-                host = rest.empty() ? g_game_dir : g_game_dir / rest;
+                host = Join(g_game_dir, rest);
                 // The disc's Game folder is the engine's loose-file root (default.archcfg lists
                 // d:\Game before the archives), so d:\Game\<path> takes <mods>\<path>, the
                 // same file name a mod of an archive file uses; <mods>\<rest> also wins.
@@ -191,10 +253,10 @@ namespace Vfs
                 if (!g_mods_dir.empty() && !rest.empty())
                 {
                     if (Lower(rest).rfind("game\\", 0) == 0 && rest.size() > 5 &&
-                        std::filesystem::is_regular_file(g_mods_dir / rest.substr(5), ec))
-                        mod = g_mods_dir / rest.substr(5);
-                    else if (std::filesystem::is_regular_file(g_mods_dir / rest, ec))
-                        mod = g_mods_dir / rest;
+                        std::filesystem::is_regular_file(Join(g_mods_dir, rest.substr(5)), ec))
+                        mod = Join(g_mods_dir, rest.substr(5));
+                    else if (std::filesystem::is_regular_file(Join(g_mods_dir, rest), ec))
+                        mod = Join(g_mods_dir, rest);
                 }
                 if (!mod.empty())
                 {

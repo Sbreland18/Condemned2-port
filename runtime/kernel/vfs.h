@@ -5,7 +5,9 @@
 //   d:\..., game:\..., \Device\Cdrom0\...    -> <game dir>\...   (read-only disc)
 // The save directory lives outside the repository (default %LOCALAPPDATA%\Condemned2Port\save)
 // so nothing the game writes can end up next to the extracted disc or in git.
-// Lookup is case-insensitive (Windows host file system). Unknown devices are refused.
+// Lookup ignores case: the Windows file system does; on other hosts (Linux, the Steam Deck) each
+// path component takes the spelling of an existing entry that matches it ignoring ASCII case
+// (vfs.cpp Join). Guest separators ('\\' or '/') are split per component. Unknown devices are refused.
 
 #include <cstdint>
 #include <filesystem>

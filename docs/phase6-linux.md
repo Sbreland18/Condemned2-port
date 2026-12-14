@@ -42,3 +42,55 @@ writes the same layout:
 - LZX is not implemented.
 - The launcher still calls XexTool on Windows. Switching it to this script on every OS is Phase 7
   launcher work.
+
+## Milestone 2: Linux host-only build
+
+**Where:** the coordinator's cloud container, since this PC has no Linux and no WSL. Ubuntu 24.04.5,
+clang 18.1.3, cmake 3.28.3, ninja 1.11.1, at `9645bff`.
+
+**Prerequisites:**
+- `git submodule update --init --recursive` (XenosRecomp's `thirdparty/fmt` is otherwise missing).
+- These packages for SDL3's configure (Ubuntu / Debian names): `libx11-dev libxext-dev
+  libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev libwayland-dev
+  libxkbcommon-dev wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev
+  libpipewire-0.3-dev libdrm-dev libgbm-dev libegl-dev libgl-dev libudev-dev libdbus-1-dev
+  libvulkan-dev`.
+
+**Command:**
+```
+cmake -B build-host -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCONDEMNED2_HOST_ONLY=ON
+cmake --build build-host --parallel
+ctest --test-dir build-host --output-on-failure
+```
+
+**First result:**
+- 657 targets built with 0 errors and 0 warnings (55 s).
+- ctest: 12 passed, 1 skipped (`xex_unpack_matches_xextool`, no game data), 1 failed: `vfs_mods`
+  (5 checks).
+
+**The failure:** `Vfs::Resolve` and `HasModFile` joined the guest path's remainder to the host
+folder as one string, still with its `\` separators. On Linux `\` is an ordinary file-name
+character, so the whole guest path became one file name. Linux file systems are also
+case-sensitive, where the game expects Windows' case-insensitive lookup.
+
+**The fix** (`runtime/kernel/vfs.cpp`, `Join`):
+- Guest paths are split on `\` and `/`; empty and `.` parts are dropped and `..` is refused.
+  They are joined one component at a time.
+- Off Windows, each component takes the spelling of an existing entry that matches it ignoring
+  ASCII case.
+- Each directory's names are cached and read again when a name is missing (new save files).
+- The mods, disc, save and content-package roots all go through it.
+
+## Present-wait pacing (Vulkan)
+
+Carried over from *Condemned* and checked on Windows (RTX 5090, `walk2.txt`, `VSync = on`,
+`build\p56\vs_*`):
+- The Vulkan log says "Vulkan swap chain: 1280x720, 3 images, format 37, FIFO (VSync), paced by
+  present wait".
+- Level walk: Vulkan 172.8 fps (1% low 131.2) against D3D12 174.4 fps (1% low 124.3).
+- Neither backend was held to a refresh rate: both ran at ~173 fps with `VSync = on`. The
+  NVIDIA display reports 60 Hz (3840x2160), but this PC also has a virtual display adapter
+  (remote access). Which display the window was on was not checked.
+- So this shows that present wait is set up and costs nothing. It does not show the VSync
+  latency against D3D12. That check is left for a run on a known display (open item).
