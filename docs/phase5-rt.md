@@ -659,11 +659,11 @@ in `tools/avm1.py`).
   `encode` rebuilds the tag with branch, function and With sizes fixed and the same length. The tags
   are edited in memory from copy / literal operations over the owner's bytes, gated by hashes, as for
   milestone 12.
-  - The routine puts a setter for `m_mcMenu` on `Control.CMenu.prototype`, so every menu clip gets a
-    ticker clip. The menu whose focus moved last (or that was made last) "has the keys". While its
-    clip is visible, it calls `Global.PlaySound("#PORT_MENU_MOUSE")` each frame, and the PlaySound
-    hook answers that instead of playing it. The host frees the cursor while these reports keep
-    coming (a quarter second).
+  - (As first shipped; milestone 13b replaced this.) The routine put a setter for `m_mcMenu` on
+    `Control.CMenu.prototype`, so every menu clip got a ticker clip. The menu whose focus moved last
+    "had the keys". While its clip was visible, it called `Global.PlaySound("#PORT_MENU_MOUSE")`
+    each frame, and the PlaySound hook answered that instead of playing it. The host frees the
+    cursor while these reports keep coming (a quarter second).
   - `_global` is a Mouse listener. Its `onMouseMove` asks `Mouse.getTopMostEntity()`, with
     `gfxExtensions` on, for what is under the cursor. It passes through anything that is not a menu
     row's text, by setting `hitTestDisable` for the time of the search: a screen dimmer, hidden clips,
@@ -671,8 +671,8 @@ in `tools/avm1.py`).
     It then climbs to the menu clip and matches the names on the way against the menu's frame labels
     (`Main_Options_MC` ↔ `options`, `photo_txf` ↔ `photo`). It moves the focus there with the menu's
     own `HandleKeyDown(38 / 40)`.
-  - `onMouseDown` does the same, then flags a click. The next report says `#PORT_MENU_CLICK`, and the
-    host presses A for 120 ms. The menus act on A through the game's own key path:
+  - `onMouseDown` did the same, then flagged a click. The next report said `#PORT_MENU_CLICK`, and
+    the host pressed A for 120 ms. The menus act on A through the game's own key path:
     `HandleKeyDown(13)` alone does not open pages in the main menu.
 - The test harness gained `--host-key Right:FX:FY@S` (right click) and `Wheel:N@S`.
 
@@ -695,14 +695,94 @@ in `tools/avm1.py`).
 - The scripted pad (`--replay-input`, `Pad:`) drives every menu as before.
 - Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
 
-**Limits.**
-- **The Options pages and the multiplayer "kit" screens** (the panel on the CRT frame) don't answer
-  hover or clicks: `getTopMostEntity` never returns their clips. The cursor shows there, and the
-  wheel and right click work.
-- A menu that was not made last and whose focus has not moved yet takes the mouse only after its
-  first key press. The menus seen so far take the keys when they open.
-- Rows are found by name: a row whose clip name doesn't contain its frame label (none seen yet) can
-  be used with the keys only.
+**Limits** (as first shipped; see milestone 13b for what changed).
+- **Every screen after the first one** (the owner found it by hand: Single Player, Options and the
+  rest) didn't answer hover or clicks. Those screens' clips are rebuilt by their timelines, which
+  dropped the marks the setter put on them. Milestone 13b fixes this.
 - Scripted runs can't hold real keys or test a real mouse's feel, so the owner should try it by
   hand. The edits are bound to the owner's copy of `interface\common.bndl`; another copy logs "differs
   from the known copy" and keeps the keys only.
+
+## Milestone 13b: every screen after the first one (owner's report)
+
+**What it does.** The owner tried milestone 13 by hand: hover and click worked on the main menu,
+but once the next screen opened (Single Player, Options) nothing under the cursor reacted. Now
+every screen reached from the main menu and the pause menu answers the mouse: Single Player (the
+mission list and its difficulty list), Options (its four tabs and the Audio, Video and Controls
+pages; the Device tab opens PC Settings), Extras (Achievements, Unlockables), Multiplayer (System
+Link), and the pause menu with its Options page and the achievement list.
+
+**Why the screens after the first failed.** The routine marked each menu's clip once, when the menu
+stored it (`m_mcMenu`). The screens after the main menu are drawn by timelines that rebuild their
+clips, so the marked clip was gone by the time the cursor reached the new one. The Options and
+multiplayer screens were not unhittable, as milestone 13 assumed: their new clips simply had no mark.
+
+**How** (`tools/menu_mouse.py` explains each piece; `patches/menu_mouse.cpp`,
+`patches/scaleform_log.cpp`, `runtime/kernel/menu_mouse.*`).
+- **Menus mark themselves every frame.** The routine wraps `Control.CMenu.prototype.UpdateFocus`,
+  which every menu calls when its focus moves, and which the screens on show call every frame (the
+  main menu, Single Player, Extras, the Options tabs and page, pause; checked with a trace of each
+  caller). Each call stamps the menu with the time (`getTimer`), marks its clip and the Single Player
+  screen's difficulty list with the menu, and makes it the menu with the keys. A clip the timeline
+  rebuilds is marked on the next frame.
+- **What is under the cursor** is passed through (with `hitTestDisable`) until it is inside a clip
+  marked by a menu stamped in the last 200 ms. A covered screen (the main menu under Options) has
+  stopped calling `UpdateFocus`, so its rows are passed through.
+- **Which row.** The first name on the way up that contains one of the menu's frame labels, as
+  before. Rows without such a name (the Options tabs are `instance465`…, the Extras rows are
+  `Host_txt` / `Join_txt`, the difficulty list's Normal row is `medium_Txt` for the label `normal`)
+  are found by their place: how many rows are above among the entity's visible siblings with text,
+  each text counted once, because the Options tabs draw every row twice (a shadow under it). The
+  Single Player screen's difficulty choice is not a menu of its own: while `m_bChoosingDifficulty`
+  is set, its focus is `m_CurDiffSelected` over `m_DifficultyFrames`, which the screen's own
+  `HandleKeyDown(38 / 40)` moves.
+- **The report** is now `trace("#PORT_MENU_MOUSE")`, answered by the hook on the player's trace
+  output (`sub_8225DD68`, format `%s`), not `Global.PlaySound`: it is shorter and needs no object.
+  In the front end it is sent every frame (there is no gameplay there, and screens that are not
+  menus, such as the Unlockables list, keep the cursor free); in game only while the clip of the
+  menu with the keys is visible, so play keeps the mouse for aiming. Checked: "Menu mouse: no menu
+  up (the cursor is the game's)" when the level loads, "a menu is up" when pause opens, "no menu up"
+  on Resume and while the achievement list (drawn by the port) is open.
+- **The click** is decided on the host: `onMouseDown` runs the hover (a screen may have changed under
+  a still cursor). While the cursor is on a row the report is `#PORT_MENU_CLICK`; the first report
+  after a left press was handed to a movie (`Take`) presses A. This replaced the routine's own click
+  flag and `onMouseDown` piece, saving room.
+- **Room.** The pieces (now five functions and the install) are packed by a backtracking search over
+  the tags that have room; the front end uses 1,658 of 1,858 freed bytes, the in-game movie 1,754
+  of 2,038. Each piece's string literals are counted on their own (they were counted for all
+  pieces, which wasted pool entries).
+
+**Verified** (RTX 5090, D3D12, 1728x720 window, scratch folders `build\mm*`, `CONDEMNED2_AS_LOG=1`,
+traces of the routine in the debug runs, the release routine in `mm42`):
+- **Single Player** (`mm32`, `mm33`): click Single Player, then click the mission's Start Mission row
+  ("HandleKeyDown(13) in menu25"); hover over the difficulty list selects Hard (row 2), Normal
+  (row 1) and FPS (row 3); right click twice returns to the main menu.
+- **Options** (`mm34`–`mm38`): the tabs Audio, Video, Controls, Device select rows 0–3 by hover; a
+  click on Video opens it ("StartVideoOptionsMenu()"), on Device opens PC Settings ("PC Settings:
+  chosen in the Options menu"); hover on the Audio and Controls pages selects their rows (Invert
+  Look, Vibration, ...); right click backs out to the main menu.
+- **Extras** (`mm38`): hover selects Achievements and Unlockables; clicks open each
+  ("StartAchievementsMenu()", "StartUnlockablesMenu()"); pad B leaves the Unlockables list.
+- **Multiplayer** (`mm35`): click Multiplayer, then click System Link (offline): "StartSystemLinkMenu()".
+- **Pause** (`mm41`): hover over Restart Mission, Options, Quit to Main Menu, Achievements; a click on
+  Achievements opens the list, right click closes it; a click on Options opens its Audio page, where
+  hover selects rows; right click returns; a click on Resume Game resumes ("ResumeSPPauseHUD()").
+- **Controller and wheel** (`mm42`, release routine): wheel down moves the difficulty focus
+  ("HandleKeyDown(40) in menu25"); pad Down, A and B drive Options ("StartControlOptionsMenu()") and
+  back to the main menu; the mouse still clicks through Multiplayer afterwards.
+- **Keyboard:** scripted runs can't press real keys (the port reads the keyboard's state, which
+  `--host-key` events don't change, and only while the window has focus). The keys reach the menus
+  as the controller's buttons, the path checked above, and this change does not touch it.
+- Regenerating `menu_mouse.inc` gives an identical file. Builds: 0 warnings on `build\main` and
+  `build\host`; ctest passes on both.
+
+**Limits.**
+- The pause menu's top tabs (Game Paused, Combos, Strategies and Tips, Forensics, Upgrades) are not
+  a menu (LB / RB move them); the mouse leaves them to the shoulder buttons.
+- Lists that are not `Control.CMenu` menus (the Unlockables list) keep the cursor free and take the
+  wheel and right click, but don't select by hover.
+- On a page with its own list next to the tabs (Options), hover moves the page's focus even while
+  the tabs have the keys; a click then presses A on the tabs, which opens that page, and a second
+  click picks the row.
+- The owner should try it by hand: scripted runs can't test a real mouse's feel or the keyboard.
+

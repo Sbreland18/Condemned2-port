@@ -304,7 +304,7 @@ def push(pool, *values):
 
 OPS = {"Pop": 0x17, "Not": 0x12, "Add2": 0x47, "Subtract": 0x0B, "Multiply": 0x0C, "Equals2": 0x49,
        "Less2": 0x48, "GetMember": 0x4E, "SetMember": 0x4F, "CallMethod": 0x52, "GetVariable": 0x1C,
-       "NewObject": 0x40, "InitObject": 0x43, "Enumerate2": 0x55, "Increment": 0x50, "Decrement": 0x51,
+       "NewObject": 0x40, "InitObject": 0x43, "Enumerate2": 0x55, "GetTime": 0x34, "Increment": 0x50, "Decrement": 0x51,
        "Return": 0x3E, "Trace": 0x26, "End": 0x00}
 
 

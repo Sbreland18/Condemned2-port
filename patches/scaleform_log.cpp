@@ -12,6 +12,7 @@
 // the port's log instead, with %s / %d / %u / %x arguments from r5 on.
 
 #include "log.h"
+#include "menu_patches.h"
 
 #include <ppc_recomp_shared.h>
 
@@ -114,6 +115,13 @@ PPC_FUNC(sub_82292ED0)
 
 PPC_FUNC(sub_8225DD68)
 {
+    // trace("#PORT_MENU_MOUSE") / trace("#PORT_MENU_CLICK") from the menus' mouse routine
+    // (patches/menu_mouse.cpp, 3) arrive here as format "%s" with the text in r5: answered there,
+    // not logged
+    const uint32_t format = ctx.r4.u32;
+    if (format >= 0x10000 && format < 0xF0000000 && PPC_LOAD_U8(format) == '%' && PPC_LOAD_U8(format + 1) == 's' &&
+        (PPC_LOAD_U8(format + 2) == 0 || PPC_LOAD_U8(format + 2) == '\n') && MenuPatches::MenuMouseMarker(ctx.r5.u32, base))
+        return;
     if (Enabled())
         Log("warning", ctx, base);
     __imp__sub_8225DD68(ctx, base);

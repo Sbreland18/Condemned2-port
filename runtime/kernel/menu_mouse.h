@@ -19,11 +19,12 @@ namespace Port::MenuMouse
     void Move(int32_t x, int32_t y);
     void Button(bool down);
 
-    // UI thread: a menu is up this frame (the menus' routine, through Global.PlaySound).
+    // UI thread: a menu is up this frame (the menus' routine, through its trace output).
     void Heartbeat();
-    // UI thread: the menus' routine reports a click on a row; main thread: take it (once), to
-    // press A for the player.
-    void Click();
+    // UI thread: the menus' routine reports, each frame, whether the cursor is on a row; the
+    // first report after a left press was handed to a movie decides whether it clicked a row.
+    // Main thread: take that click (once), to press A for the player. Returns true for a click.
+    bool Report(bool on_row);
     bool TakeClick();
     // Any thread: a menu reported itself within the last quarter second.
     bool MenuUp();

@@ -746,6 +746,10 @@ void HostInput::Update()
     const bool menu_live = MenuMouseLive();
     if (Port::MenuMouse::TakeClick() && menu_live)
         MenuMousePulse(kA); // a row clicked in the game's menus
+    static bool was_live = false;
+    static uint32_t changes = 0;
+    if (menu_live != std::exchange(was_live, menu_live) && changes++ < 32)
+        LOG_KERNEL(INFO, "Menu mouse: %s", menu_live ? "a menu is up (the cursor is free)" : "no menu up (the cursor is the game's)");
     if (menu_live && m_captured)
     {
         SetMouseCaptured(false);

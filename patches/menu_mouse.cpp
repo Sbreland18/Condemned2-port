@@ -1,16 +1,18 @@
 // The mouse in the game's own menus (owner request after Phase 7, docs/phase5-rt.md milestone
-// 13): main menu, pause, Options and its pages, the multiplayer screens. The row under the
+// 13): the main menu and every screen after it (Single Player and its difficulty list, Options
+// and its pages, Extras, multiplayer), pause and its pages. The row under the
 // cursor takes the focus; a left click is A on it; right click is B and the wheel Up / Down
 // (runtime/input/host_input.cpp, as the controller's buttons). With bindings.ini
 // MenuMouse = off nothing here runs.
 //
 // 1. The menus' code. tools/menu_mouse.py builds menu_mouse.inc and explains it: one routine,
 //    shared by every class derived from Control.CMenu, in each of the two code movies of
-//    interface\common.bndl (front end, in-game player). It installs a setter for m_mcMenu on
-//    Control.CMenu.prototype, which gives every menu clip a ticker; a Mouse listener finds the
-//    row under the cursor (Scaleform's Mouse.getTopMostEntity, climbing to the menu clip and
-//    matching the row's name against the menu's frame labels) and moves the focus there with the
-//    menu's own HandleKeyDown(38 / 40); a click on a row is A (see 3). The routine sits where
+//    interface\common.bndl (front end, in-game player). It wraps Control.CMenu's UpdateFocus,
+//    which the screens on show call every frame, so each frame marks the menus on show and their
+//    clips; a Mouse listener finds the row under the cursor (Scaleform's Mouse.getTopMostEntity,
+//    climbing to a marked clip, then the row's name against the menu's frame labels or, for an
+//    unnamed row, its place among its siblings) and moves the focus there with the menu's own
+//    HandleKeyDown(38 / 40); a click on a row is A (see 3). The routine sits where
 //    the tags' trace(...) statements were: each edited tag is rebuilt (RebuildSpan) from copy /
 //    literal operations over the player's own bytes, checked by hashes of the tag before and
 //    after, and keeps its length. Tags are found by their first 32 bytes in each decompressed
@@ -37,12 +39,13 @@
 //    The hook below gives the movie the cursor's moves and the button there, before it advances.
 //    Coordinates are back-buffer pixels (the game's viewport is the whole buffer,
 //    patches/widescreen.cpp sub_822355C0).
-// 3. "A menu is up": the routine calls Global.PlaySound("#PORT_MENU_MOUSE") each frame while
-//    the menu with the keys is visible; the PlaySound hook (patches/pause_menu.cpp) answers it
-//    here instead of playing it, and the host frees the cursor while it keeps coming. A click
-//    on a row makes the next report "#PORT_MENU_CLICK", and the host presses A for a moment:
-//    the menus act on A through the game's own key path (their HandleKeyDown(13) alone does
-//    not open a page in every menu).
+// 3. "A menu is up": the routine calls trace("#PORT_MENU_MOUSE") each frame (in the front end
+//    always, in game while the menu with the keys is visible); the player's trace output
+//    (sub_8225DD68, patches/scaleform_log.cpp) answers it here instead of logging it, and the
+//    host frees the cursor while it keeps coming. While the cursor is on a row the report is
+//    "#PORT_MENU_CLICK": the first report after a left press was handed to a movie (Take)
+//    decides the click, and the host presses A for a moment: the menus act on A through the
+//    game's own key path (their HandleKeyDown(13) alone does not open a page in every menu).
 
 #include "log.h"
 #include "menu_mouse.h"
@@ -148,7 +151,7 @@ namespace MenuPatches
 
     bool MenuMouseMarker(uint32_t text, uint8_t* base)
     {
-        if (text == 0)
+        if (text < 0x10000 || text >= 0xF0000000)
             return false;
         bool mouse = true, click = true;
         for (uint32_t i = 0; i < sizeof(kMarker); i++)
@@ -163,12 +166,11 @@ namespace MenuPatches
         if (!logged.exchange(true))
             LOG_PATCH(INFO, "Menu mouse: the menus' routine runs (a menu reported itself)");
         Port::MenuMouse::Heartbeat();
-        if (click)
+        if (Port::MenuMouse::Report(click))
         {
             static std::atomic<uint32_t> clicks{0};
             if (clicks++ < 4)
                 LOG_PATCH(INFO, "Menu mouse: a row clicked (A pressed)");
-            Port::MenuMouse::Click();
         }
         return true;
     }

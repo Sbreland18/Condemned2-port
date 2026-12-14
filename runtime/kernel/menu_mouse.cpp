@@ -19,6 +19,7 @@ namespace Port::MenuMouse
         std::atomic<bool> g_enabled{true};
         std::atomic<int64_t> g_heartbeat_ns{0};
         std::atomic<bool> g_click{false};
+        std::atomic<bool> g_armed{false};
 
         std::mutex g_mutex;
         std::array<Event, kRing> g_events{};
@@ -83,9 +84,12 @@ namespace Port::MenuMouse
         g_heartbeat_ns = NowNs();
     }
 
-    void Click()
+    bool Report(bool on_row)
     {
+        if (!g_armed.exchange(false) || !on_row)
+            return false;
         g_click = true;
+        return true;
     }
 
     bool TakeClick()
@@ -132,7 +136,11 @@ namespace Port::MenuMouse
         {
             out[n] = g_events[f->next++ % kRing];
             if (out[n++].kind != 0)
+            {
+                if (out[n - 1].kind == 1)
+                    g_armed = true; // the next report says whether the press was on a row
                 break;
+            }
         }
         return n;
     }

@@ -53,5 +53,6 @@
 | Linux one-click build with the game and the Linux launcher window | open: needs hardware | Phase 7 |
 | Photo Mode row in the pause menu (owner's request after Phase 7) | closed: a seventh row made by the menu sprite's own timeline (a new frame, field and splat from bytes freed in the sprite's tag headers), Up / Down / A in the single-player menu; A starts Photo Mode through a PlaySound mark. Keyboard and a real controller for the owner to try | Phase 5 milestone 12 |
 | The mouse in the game's own menus (owner's request after Phase 7) | closed: hover, click, right click / back, wheel in the main menu, pause and list menus | Phase 5 milestone 13 |
-| The mouse on the Options pages and the multiplayer kit screens (Scaleform's hit test never returns their clips; the wheel and right click work there) | open | Phase 5 milestone 13 |
+| The mouse on every screen after the first (owner's report: Single Player, Options and the rest ignored hover and clicks; the screens' rebuilt clips lost the routine's marks) | closed: menus mark themselves every frame through UpdateFocus; unnamed rows found by their place | Phase 5 milestone 13b |
+| The mouse on the pause menu's top tabs and on lists that are not CMenu menus (Unlockables): wheel and right click only | open | Phase 5 milestone 13b |
 | PC Settings Ray Tracing page with a real controller, and on AMD / Intel GPUs | open: scripted pad (`Pad:`) and NVIDIA only | Phase 5 milestone 11 |
