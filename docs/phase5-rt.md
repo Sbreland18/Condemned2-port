@@ -851,7 +851,7 @@ release routine):
 - Regenerating `menu_mouse.inc` gives an identical file. Builds: 0 warnings on `build\main` and
   `build\host`; ctest passes on both (`build\host` 13 / 13, `build\main` 21 / 21).
 
-**Limits.**
+**Limits** (as first shipped; the first three are closed by milestone 13d).
 - A click on a pause tab plays the tab sound once per step on the way (through Combos); the pages
   show only the last one.
 - With the cursor resting on the pause tabs, pad A also switches to the tab under the cursor.
@@ -862,3 +862,53 @@ release routine):
   page (its settings are saved, as with B).
 - The owner should try it by hand: scripted runs can't test a real mouse's feel or the keyboard.
 
+## Milestone 13d: the three quirks milestone 13c left
+
+**What it does.** Only a mouse click switches pause tabs: pad A with the cursor resting on the tab
+strip is the pause menu's own A again. A click on a far tab plays the tab sound once. On the
+Options Audio page, hovering a slider's caption selects that slider (it selected the row below).
+
+**How** (`tools/menu_mouse.py`).
+- **Click, not pad.** In game, `onMouseDown` is a new piece, `__MD`: it sets `_global.__md` and
+  runs the hover. `__MW` (the pause menu's `HandleKeyDown` while the cursor is on the strip) acts
+  on A only when `__md` is set, and every A clears it, so the pad's A goes to the menu.
+- **One sound.** The pause menu's tab change plays `menu_right_left` through
+  `_root.player.objMonolithGlobal.PlaySound` (`CPauseMenu.HandleKeyDown`, preloading `this` in r1
+  and `_root` in r2: flags 0x69). `__MW` sets that `PlaySound` to undefined while it steps through
+  the tabs, puts it back, and plays the sound once.
+- **Captions.** The caption under a slider is an unnamed text (`instance418`, `#IDS_SOUND_FXVOL`);
+  the slider's value above it is a named text (`soundfx_txt`). A new piece, `__MN`, finds the
+  nearest named text above an unnamed one among its siblings, and `__MX` takes the row from that
+  text. The Options tabs (`instance439`…, checked by a trace of their siblings) have no named
+  siblings, so they keep finding their row by place.
+- **Room.** The generator now also takes a class tag whose guard jumps to a Jump that only the
+  guard reaches (`player_hud`: the `if` goes to a Jump to the end, which the statement before jumps
+  over), and it no longer uses the tags of classes that both movies define (`PlayerEventsImpl`,
+  `Global`, the Options pages, …): the movie loaded first defines them, and the other movie's copy
+  checks `_global`, finds the class and skips its code. The first test put `__MU` into the in-game
+  copy of `PlayerEventsImpl`, so the pause menu's `UpdateFocus` was undefined and the menu drew
+  empty. Milestone 13c's front end used the front-end copy of `PlayerEventsImpl`, which only ran
+  because the front end loads first. The front end now uses 2,886 of 3,052 freed bytes, the in-game
+  movie 3,034 of 3,430.
+
+**Verified** (RTX 5090, D3D12, 1728x720 window, scratch folders, release routine):
+- **Pause tabs** (`mm60`): a click on Combos gives frame 3; with the cursor on Forensics, pad A
+  logs "HandleKeyDown global" and the screen stays on Combos (contact sheet); clicks on Upgrades
+  and Game Paused give frames 13 and 5.
+- **Captions in game** (`mm60`): Options in the pause menu; hovering the caption under the first
+  slider selects Sound effects volume, and the one under the second selects Music volume
+  (contact sheet).
+- **Front end** (`mm63`): Single Player, Start Mission, hover over the difficulty list and the
+  wheel; Options, the Audio captions (rows 0 and 1), a click on Video; Extras, Unlockables hover.
+- **After Quit to Main Menu** (`mm61`, `mm62`): pause, Quit to Main Menu, confirm; then Extras,
+  Unlockables (hover moves the list: "CListBoxStack setIndex = 1 … 6"), back, Single Player
+  (whose first row is now Continue game) by click.
+- The sound itself can't be heard in a muted scripted run; the code path was checked in the
+  disassembly. Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
+
+**Limits.**
+- After a left click that pressed no A (on nothing), the next pad A with the cursor on the tab
+  strip still counts as a click (every A clears the mark).
+- Hover over an Options page enters it (the select sound plays), and hover over a tab leaves the
+  page (its settings are saved, as with B), as in 13c.
+- The owner should try it by hand: scripted runs can't test a real mouse's feel or the keyboard.

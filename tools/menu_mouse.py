@@ -45,11 +45,18 @@ run once when the class tag holding it is defined:
            (13), a tab hovered while a page has them gets them back with the page's B (27), so
            the click goes to the row under the cursor. In game, a tab of the pause menu (the
            entity's parent is its menuTabs strip) sets __mh to the strip and gives the pause
-           menu __MW as its own HandleKeyDown. In the front end, a list box goes to __ML.
-  __MW     (in game) the pause menu's HandleKeyDown while the cursor is on its tab strip: A goes
-           to the tab under the cursor with the menu's own Left / Right (LB / RB): Left until
-           Combos (focus 0, which no Game Paused row has), then Left once more for Game Paused,
-           or Right to the tab. Every other key, and A anywhere else, is the menu's own.
+           menu __MW as its own HandleKeyDown. In the front end, a list box goes to __ML. An
+           unnamed text with a named text above it (__MN) is that one's row.
+  __MN     a slider's caption on an Options page: the nearest named text above an unnamed one
+           among its siblings (the slider's value text); the rows of a menu whose rows are all
+           unnamed (the Options tabs) have no named siblings, so they keep their own place.
+  __MW     (in game) the pause menu's HandleKeyDown while the cursor is on its tab strip: the A of
+           a click (__md, set by __MD) goes to the tab under the cursor with the menu's own Left /
+           Right (LB / RB): Left until Combos (focus 0, which no Game Paused row has), then Left
+           once more for Game Paused, or Right to the tab, with the tab sound (Global.PlaySound
+           through _root.player) muted on the way and played once. Every other key, the pad's A,
+           and A anywhere else, is the menu's own.
+  __MD     (in game) onMouseDown: sets __md (every A clears it), then the hover.
   __MS     (front end) wraps Control.CListBoxStack.prototype.FillFields (the original in __FF),
            which every move and fill of a list box runs: each field clip is marked with the list
            (__mm) and its place (__li); the list's stamp is for good (its fields go with it).
@@ -68,7 +75,8 @@ finding how a new screen is built; not for release; the front end has no room fo
 
 The routine needs room: the pieces go into class tags that lose their trace(...) statements
 (debug output, not shown), removed with every branch, function size and block size recomputed
-(tools/avm1.py); build() packs the pieces into the tags that have room (a backtracking search),
+(tools/avm1.py); build() packs the pieces into the tags that have room (a backtracking search; not the tags of classes both movies define:
+whichever movie loads first defines them, and the other's copy never runs),
 each before its tag's End. The tag keeps its length, so nothing else moves. A tag that spans the
 archive's 64 KB chunks is edited in its last chunk only: its statements there lose their traces
 and the pieces go in before the End or before the target of the class's guard (`if` the class is
@@ -366,6 +374,13 @@ def routine(pool, piece):
         g(x, "__ML")
         x.push(UNDEF).op("CallMethod", "Return")
         x.label("menu")
+    x.push(r2, 1)  # a caption: its value text is the row (__MN)
+    g(x, "__MN")
+    x.push(UNDEF).op("CallMethod").store(4).op("Not").if_("nc")
+    x.push(r3, r4, r1, 3)
+    g(x, "__MR")
+    x.push(UNDEF).op("CallMethod", "Pop").jump("ret")
+    x.label("nc")
     if not FRONT_END:
         x.push(r2, "_parent").op("GetMember").push("_name").op("GetMember").push("menuTabs").op("Equals2", "Not").if_("opt")
         x.push(r1, "HandleKeyDown")
@@ -389,8 +404,29 @@ def routine(pool, piece):
     x.push(1, r4, "HandleKeyDown").op("CallMethod", "Pop")
     x.label("no")
     x.push(False).op("Return")
+    x.label("ret")
+    x.push(True).op("Return")
 
     mark("__MX")
+
+    # a slider's caption on an Options page (__MN: entity r1): an unnamed text stands for the
+    # nearest named text above it among its siblings (the slider's value), returned; an unnamed
+    # row's siblings are unnamed (the Options tabs), so none is found
+    n = Asm(P)
+    n.push("inst", 1, r1, "_name").op("GetMember").push("indexOf").op("CallMethod").if_("fin")
+    n.push(r1, "_parent").op("GetMember").store(2).op("Enumerate2")
+    n.label("en")
+    n.store(3).push(NULL).op("Equals2").if_("fin")
+    n.push(r2, r3).op("GetMember").store(3).push("text").op("GetMember", "Not").if_("en")
+    n.push("inst", 1, r3, "_name").op("GetMember").push("indexOf").op("CallMethod", "Not").if_("en")
+    n.push(r3, "_y").op("GetMember").push(r1, "_y").op("GetMember").op("Less2", "Not").if_("en")  # above
+    n.push(r3, "_y").op("GetMember").push(r4, "_y").op("GetMember").op("Less2").if_("en")
+    n.push(r3).store(4).op("Pop").jump("en")
+    n.label("fin")
+    n.push(r4).op("Return")
+
+    mark("__MN")
+
 
     # list boxes (front end: Control.CListBoxStack, the Unlockables and Achievements lists, not
     # CMenu menus). Their FillFields (every move and fill) goes through __MS (this r1, arguments
@@ -436,6 +472,10 @@ def routine(pool, piece):
     # Paused, or Right (RB) to the tab. Anything else goes to the menu's own HandleKeyDown.
     v = Asm(P)
     v.push(r3, 13).op("Equals2", "Not").if_("plain")
+    # only the A of a click (__MD sets __md; every A clears it), not the pad's
+    g(v, "__md")
+    setg(v, "__md", False)
+    v.op("Not").if_("plain")
     v.push(r1, "m_bIsConfirmBoxEnabled").op("GetMember").if_("plain")
     g(v, "__mh")
     v.store(5).push("_parent").op("GetMember").push("_name").op("GetMember").push("menuTabs").op("Equals2", "Not").if_("plain")
@@ -443,6 +483,11 @@ def routine(pool, piece):
     v.push(UNDEF, r5, "_xmouse").op("GetMember").push("_x", r5, 4)
     g(v, "__MK")
     v.push(UNDEF).op("CallMethod").store(3).op("Pop")
+    # the menu's tab sound is muted on the way (Global.PlaySound, through _root.player), and
+    # played once at the end
+    v.push("_root").op("GetVariable").push("player").op("GetMember").push("objMonolithGlobal").op("GetMember").store(7)
+    v.push("PlaySound").op("GetMember").store(8).op("Pop")
+    v.push(r7, "PlaySound", UNDEF).op("SetMember")
     v.push(8).store(6).op("Pop")
     v.label("lf")
     v.push(r1, "m_nFocusIndex").op("GetMember").push(0).op("Equals2").if_("at")
@@ -457,18 +502,28 @@ def routine(pool, piece):
     v.label("key")
     v.push(1, r1, "HandleKeyDown").op("CallMethod", "Pop").jump("lf")
     v.label("done")
+    v.push(r7, "PlaySound", r8).op("SetMember")
+    v.push("menu_right_left", 1, r7, "PlaySound").op("CallMethod", "Pop")
     v.push(True).op("Return")
     v.label("plain")
     v.push(r2, r1, 2, r1, "__proto__").op("GetMember").push("HandleKeyDown").op("GetMember").push("apply").op("CallMethod", "Return")
 
     mark("__MW")
 
+    md = Asm(P)
+    setg(md, "__md", True)
+    md.push(0, "_global").op("GetVariable").push("onMouseMove").op("CallMethod", "Pop")
+
+    mark("__MD")
+
 
     pieces = {
+        "__MN": (n, 5, 0x0002 | 0x0008 | 0x0020, ((1, "e"),)),
         "__MX": (x, 4, 0x0002 | 0x0008 | 0x0020, ((1, "m"), (2, "e"), (3, "c"))),
+        "__MD": (md, 1, 0x0002 | 0x0008 | 0x0020, ()),
         "__MS": (ms, 5, 0x0001 | 0x0004 | 0x0020, ()),
         "__ML": (ml, 5, 0x0002 | 0x0008 | 0x0020, ((1, "m"), (2, "c"))),
-        "__MW": (v, 7, 0x0001 | 0x0004 | 0x0020, ((3, "key"),)),
+        "__MW": (v, 9, 0x0001 | 0x0004 | 0x0020, ((3, "key"),)),
         "__MK": (k, 8, 0x0002 | 0x0008 | 0x0020, ((1, "p"), (2, "f"), (3, "v"), (4, "t"))),
         "onMouseMove": (h, 10, 0x0002 | 0x0008 | 0x0020, ()),
         "__MF": (t, 4, 0x0001 | 0x0008 | 0x0020 | 0x0040, ()),
@@ -491,7 +546,7 @@ def routine(pool, piece):
     a.push("_global").op("GetVariable").push(1, "Mouse").op("GetVariable").push("addListener").op("CallMethod", "Pop")
     # a press runs the hover too (a screen may have changed under a still cursor)
     a.push("_global").op("GetVariable").push("onMouseDown")
-    g(a, "onMouseMove")
+    g(a, "onMouseMove" if FRONT_END else "__MD")  # in game, __MD stamps the press for __MW
     a.op("SetMember")
     # Control.CMenu.prototype.UpdateFocus goes through __MU
     a.push("_global").op("GetVariable").push("__UF")
@@ -514,13 +569,13 @@ def routine(pool, piece):
     return a.bytes()
 
 
-PIECES = ["onMouseMove", "__MR", "__MK", "__MX", "__MF", "__MU", "install"]
+PIECES = ["onMouseMove", "__MR", "__MK", "__MX", "__MN", "__MF", "__MU", "install"]
 
 
 def pieces_of():
     """The pieces of the movie being built: the pause menu's tabs (__MW) are in the in-game one."""
-    return PIECES + (["__MS", "__ML"] if FRONT_END else ["__MW"])
-ORDERED = {"__MF", "__MU", "__MS", "onMouseMove"}  # read by install when it runs: in its tag or an earlier one
+    return PIECES + (["__MS", "__ML"] if FRONT_END else ["__MW", "__MD"])
+ORDERED = {"__MF", "__MU", "__MS", "__MD", "onMouseMove"}  # read by install when it runs: in its tag or an earlier one
 
 
 def pad(n):
@@ -563,8 +618,8 @@ def split_at(movie_off, p, q, length):
 def suffix(items, split):
     """The top-level items that may change, [first, last): from the first one at or after split
     (all of them for None) to the End or, for a tag that spans chunks, to the first one a branch
-    from before split goes to (a class's `if (_global.X == undefined)` guard), which keeps its
-    place; the port's code goes in before last. None when such a branch goes into a function."""
+    from before split goes to (a class's `if (_global.X == undefined)` guard, or a Jump only that
+    guard reaches), which keeps its place; the port's code goes in before last. None when such a branch goes into a function."""
     if split is None:
         return 0, len(items) - 1
     first = next((i for i, it in enumerate(items) if it.orig is not None and it.orig >= split), len(items) - 1)
@@ -575,6 +630,14 @@ def suffix(items, split):
             if it.body:
                 yield from walk(it.body)
     top = {id(it): i for i, it in enumerate(items)}
+
+    def guard(it):  # the guard's If, or a Jump only it reaches (jumped over by the statement before)
+        j = top.get(id(it), 99)
+        if it.op == 0x9D:
+            return j <= 12
+        return (it.op == 0x99 and 0 < j < len(items) - 1 and items[j - 1].kind == "br" and items[j - 1].op == 0x99
+                and items[j - 1].target is items[j + 1]
+                and any(x.kind == "br" and x.op == 0x9D and x.target is it for x in items[:13]))
     last = len(items) - 1
     for it in walk(items[:first]):
         if it.kind == "br" and it.target is not avm1.END:
@@ -583,7 +646,7 @@ def suffix(items, split):
                 if it.target in list(walk(items[first:])):
                     return None
             elif i >= first:  # only a class's guard: an If among the first statements to the last items
-                if it.op != 0x9D or top.get(id(it), 99) > 12 or i < len(items) - 3:
+                if not guard(it) or i < len(items) - 3:
                     return None
                 last = min(last, i)
     return first, last
@@ -663,6 +726,13 @@ def build_tag(m, p, q, tlen, names_of, split=None):
     return out, len(code), freed
 
 
+def classes(bndl, off):
+    """The classes a movie's DoInitAction tags define."""
+    length = struct.unpack("<I", bndl[off + 4:off + 8])[0]
+    m = bndl[off:off + length]
+    return {defines(m, q, l) for code, p, q, l in movie_tags(m) if code == 59}
+
+
 def build(bndl, name, movie_off):
     global FRONT_END
     FRONT_END = name == "front end"
@@ -672,7 +742,11 @@ def build(bndl, name, movie_off):
     m = bytearray(bndl[movie_off:movie_off + length])
     if bytes(m[:3]) != b"GFX" or b"::CMenu\0" not in m:
         raise SystemExit("%s: no GFX movie with Control.CMenu at 0x%X" % (name, movie_off))
-    cands = candidates(m, movie_off)
+    # a class the other movie defines too is defined once, by the movie loaded first (both test
+    # _global for it): its tag's code does not run in the other movie (the in-game copy of
+    # PlayerEventsImpl held __MU, and the pause menu lost UpdateFocus)
+    shared = set.intersection(*(classes(bndl, off) for _, off in TARGETS))
+    cands = [c for c in candidates(m, movie_off) if defines(m, c[1], c[2]) not in shared]
     by_offset = {c[0]: c for c in cands}
 
     def fits(p, pieces):
