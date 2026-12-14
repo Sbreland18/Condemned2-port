@@ -1,4 +1,4 @@
-# The Condemned launcher, local builder and installer (CLAUDE.md §5.6; docs/phase7-launcher.md).
+# The Condemned 2 launcher, local builder and installer (CLAUDE.md §5.6; docs/phase7-launcher.md).
 # Every dependency is pinned exactly; Cargo.lock is committed.
 [package]
 name = "condemned2-launcher"
@@ -6,8 +6,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
-license = "LicenseRef-Condemned-Port"
-description = "Condemned (Xbox 360) native PC port: launcher, local builder and installer"
+license = "LicenseRef-Condemned2-Port"
+description = "Condemned 2 (Xbox 360) native PC port: launcher, local builder and installer"
 
 [[bin]]
 name = "Condemned2Launcher"

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Condemned native PC port: launcher download</title>
+<title>Condemned 2 native PC port: launcher download</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta name="description" content="The launcher that builds the Condemned native PC port from your own Xbox 360 copy. No game files included.">
+<meta name="description" content="The launcher that builds the Condemned 2 native PC port from your own Xbox 360 copy. No game files included.">
 <style>
   :root {
     --bg0: #0D0F10; --bg1: #141719; --bg2: #181B1D; --slate: #23282B; --line: #2E3438;
@@ -72,14 +72,14 @@
 <body>
 <main>
   <div class="kicker">Serial Crime Unit // Case file // Installation</div>
-  <h1>Condemned</h1>
+  <h1>Condemned 2</h1>
   <p class="dim">A native x86-64 PC port, built on your PC from your own Xbox 360 copy, with ray and path tracing,
     HDR10, modern upscalers and an unlocked frame rate.</p>
 
   <div class="notice" role="note">
     <strong>BRING YOUR OWN COPY. NO GAME FILES INCLUDED.</strong><br>
     This download is only the launcher. It builds the port from your own legally obtained Xbox 360 copy
-    (the Games on Demand package <code>534507D2</code>, a disc image <code>.iso</code>, or an extracted folder),
+    (the Games on Demand package <code>534507EF</code>, a disc image <code>.iso</code>, or an extracted folder),
     checking every file by SHA-256 first. Nothing from the game is downloaded or distributed.
   </div>
 
@@ -94,9 +94,9 @@
       <div class="os">Windows 10 / 11</div>
       <div class="file">Condemned2Launcher.exe · x64</div>
     </a>
-    <a class="dl" id="dl-linux" href="#" aria-disabled="true" tabindex="-1">
-      <div class="os">Linux</div>
-      <div class="file">.AppImage · arrives with the Vulkan backend</div>
+    <a class="dl" id="dl-linux" href="#">
+      <div class="os">Linux / Steam Deck</div>
+      <div class="file">Condemned2Launcher-x86_64.AppImage · Vulkan</div>
     </a>
   </div>
   <p class="dim" id="os-note"></p>
@@ -120,13 +120,13 @@
     <li><strong>Hardware diagnostic.</strong> GPU, VRAM, RAM and DirectX 12 ray-tracing support, and which features your card gets.</li>
     <li><strong>Locate evidence.</strong> Point it at your copy. Every file is checked by SHA-256 against the known-good list.</li>
     <li><strong>Reconstruct &amp; launch.</strong> One click recompiles the game for your PC and prepares its shaders,
-      with a progress bar for each step. It needs Visual Studio's C++ build tools, LLVM, CMake and Ninja, and about 8 GB free.</li>
+      with a progress bar for each step. It needs about 12 GB free and Python 3, CMake and Ninja; on Windows also Visual Studio's C++ build tools and LLVM, on Linux clang 18+ from your system's packages.</li>
   </ol>
   <p class="dim">Then: per-player profiles, a mod manager with load order, optional DLSS / FSR / XeSS modules, Add to Steam,
     and Save All Logs for bug reports.</p>
 
   <footer>
-    <span>Condemned is a trademark of its owners. This fan project is not affiliated with or endorsed by them.</span>
+    <span>Condemned 2 is a trademark of its owners. This fan project is not affiliated with or endorsed by them.</span>
     <span>
       <a class="badge" href="https://slint.dev" rel="noopener">Made with Slint</a>
       <button class="toggle" type="button" id="plain" aria-pressed="false">Reduced motion / high contrast</button>
@@ -135,15 +135,16 @@
 </main>
 <script>
   // Release files: GitHub Releases of the project ("latest" is the newest stable release; nightly is a rolling tag).
-  const RELEASES = "https://github.com/Sbreland18/Condemned-port/releases";
+  const RELEASES = "https://github.com/Sbreland18/Condemned2-port/releases";
   const CHANNELS = {
-    stable: { exe: RELEASES + "/latest/download/Condemned2Launcher.exe", note: "Stable: tested releases." },
-    nightly: { exe: RELEASES + "/download/nightly/Condemned2Launcher.exe", note: "Nightly: built from the newest source; may break." }
+    stable: { exe: RELEASES + "/latest/download/Condemned2Launcher.exe", appimage: RELEASES + "/latest/download/Condemned2Launcher-x86_64.AppImage", note: "Stable: tested releases." },
+    nightly: { exe: RELEASES + "/download/nightly/Condemned2Launcher.exe", appimage: RELEASES + "/download/nightly/Condemned2Launcher-x86_64.AppImage", note: "Nightly: built from the newest source; may break." }
   };
 
   function pick(channel) {
     document.querySelectorAll(".channels button").forEach(b => b.setAttribute("aria-pressed", b.dataset.channel === channel));
     document.getElementById("dl-windows").href = CHANNELS[channel].exe;
+    document.getElementById("dl-linux").href = CHANNELS[channel].appimage;
     document.getElementById("channel-note").textContent = CHANNELS[channel].note;
     const sums = document.getElementById("sums");
     sums.textContent = "Loading SHA256SUMS...";
@@ -159,7 +160,7 @@
   const note = document.getElementById("os-note");
   if (/linux/i.test(ua) && !/android/i.test(ua)) {
     document.getElementById("dl-linux").classList.add("primary");
-    note.textContent = "Linux detected: the Linux build comes with the Vulkan backend. The Windows launcher is not supported under Wine/Proton yet.";
+    note.textContent = "Linux detected: the AppImage builds the port natively with the Vulkan backend. Use it rather than the Windows launcher under Wine/Proton.";
   } else if (/mac/i.test(ua)) {
     note.textContent = "macOS is not supported yet.";
   } else {

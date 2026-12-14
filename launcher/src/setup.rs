@@ -22,7 +22,7 @@ pub const EXE_NAME: &str = "Condemned2Launcher.exe";
 pub const EXE_NAME: &str = "Condemned2Launcher";
 pub const PORTABLE_MARK: &str = "Condemned2Launcher.portable";
 #[cfg(windows)]
-pub const SHORTCUT_NAME: &str = "Condemned Launcher.lnk";
+pub const SHORTCUT_NAME: &str = "Condemned 2 Launcher.lnk";
 /// Outside Windows: an application-menu entry (freedesktop .desktop file).
 #[cfg(not(windows))]
 pub const SHORTCUT_NAME: &str = "condemned2-launcher.desktop";
@@ -85,7 +85,7 @@ fn make_tree(root: &Path) -> io::Result<()> {
         fs::create_dir_all(root.join(dir))?;
     }
     if !root.join(SETTINGS).is_file() {
-        fs::write(root.join(SETTINGS), format!("# Condemned launcher settings\nProfile = {DEFAULT_PROFILE}\n"))?;
+        fs::write(root.join(SETTINGS), format!("# Condemned 2 launcher settings\nProfile = {DEFAULT_PROFILE}\n"))?;
     }
     ensure_profile(root, DEFAULT_PROFILE)?;
     Ok(())
@@ -123,7 +123,7 @@ pub fn install(layout: &Layout, exe: &Path, shortcut_dirs: &[PathBuf]) -> io::Re
     for dir in shortcut_dirs {
         fs::create_dir_all(dir)?;
         let link = dir.join(SHORTCUT_NAME);
-        platform::make_shortcut(&link, &target, &layout.install_dir, "Condemned: launcher, builder and mod manager")?;
+        platform::make_shortcut(&link, &target, &layout.install_dir, "Condemned 2: launcher, builder and mod manager")?;
         done.push(format!("shortcut {}", link.display()));
     }
     Ok(done)
@@ -133,7 +133,7 @@ pub fn install(layout: &Layout, exe: &Path, shortcut_dirs: &[PathBuf]) -> io::Re
 pub fn make_portable(layout: &Layout) -> io::Result<()> {
     fs::write(
         layout.exe_dir.join(PORTABLE_MARK),
-        "This folder is a portable Condemned launcher: its profiles, builds, mods and caches stay here.\n",
+        "This folder is a portable Condemned 2 launcher: its profiles, builds, mods and caches stay here.\n",
     )?;
     make_tree(&layout.exe_dir)
 }
@@ -412,7 +412,7 @@ mod platform {
         let icon = work_dir.join("condemned.png");
         fs::write(&icon, ICON)?;
         let text = format!(
-            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Condemned Launcher\nComment={description}\n\
+            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Condemned 2 Launcher\nComment={description}\n\
              Exec={}\nPath={}\nIcon={}\nTerminal=false\nCategories=Game;\nStartupWMClass=Condemned2Launcher\n",
             quote(target),
             work_dir.display(),

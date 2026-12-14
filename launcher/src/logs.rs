@@ -65,7 +65,7 @@ pub fn bundle(out: &Path, root: &Path, game_dir: Option<&Path>, diagnostic: &str
 /// Where the bundle goes: the user's Desktop, else the data folder.
 pub fn default_target(root: &Path) -> PathBuf {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let name = format!("Condemned-logs-{stamp}.zip");
+    let name = format!("Condemned2-logs-{stamp}.zip");
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Desktop")).filter(|d| d.is_dir()).unwrap_or_else(|| root.to_path_buf()).join(name)
 }
 
@@ -86,7 +86,7 @@ mod tests {
         fs::write(p.join("saves").join("slot1.sav"), b"secret progress").unwrap();
         let game = root.join("game");
         fs::create_dir_all(&game).unwrap();
-        fs::write(game.join("Condemned-crash.dmp"), b"dump").unwrap();
+        fs::write(game.join("Condemned2-crash.dmp"), b"dump").unwrap();
         let out = root.join("bundle.zip");
         assert_eq!(bundle(&out, &root, Some(&game), "GPU: test").unwrap(), 4);
         let mut z = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
@@ -94,7 +94,7 @@ mod tests {
         assert!(names.contains(&"diagnostic.txt".to_string()));
         assert!(names.contains(&"logs/build-1.log".to_string()));
         assert!(names.contains(&"profiles/Default/graphics.ini".to_string()));
-        assert!(names.contains(&"crash/Condemned-crash.dmp".to_string()));
+        assert!(names.contains(&"crash/Condemned2-crash.dmp".to_string()));
         assert!(!names.iter().any(|n| n.contains("sav")), "{names:?}");
     }
 }

@@ -30,8 +30,8 @@ cp "$launcher/../tools/icon/condemned2-256.png" "$app/condemned2-launcher.png"
 cat > "$app/condemned2-launcher.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Condemned Launcher
-Comment=Condemned: launcher, builder and mod manager
+Name=Condemned 2 Launcher
+Comment=Condemned 2: launcher, builder and mod manager
 Exec=Condemned2Launcher
 Icon=condemned2-launcher
 Terminal=false

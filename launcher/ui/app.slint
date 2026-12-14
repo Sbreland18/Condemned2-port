@@ -151,7 +151,7 @@ component EvidenceLine inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Condemned: Launcher";
+    title: "Condemned 2: Launcher";
     icon: @image-url("../../tools/icon/condemned2-256.png");
     preferred-width: 1120px;
     preferred-height: 700px;
@@ -295,7 +295,7 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         Text { text: "SERIAL CRIME UNIT // CASE FILE"; font-family: Theme.mono; font-size: 12px; color: Theme.amber; letter-spacing: 2px; }
-                        Text { text: "CONDEMNED"; font-size: 34px; font-weight: 800; letter-spacing: 6px; color: Theme.text; }
+                        Text { text: "CONDEMNED 2"; font-size: 34px; font-weight: 800; letter-spacing: 6px; color: Theme.text; }
                     }
                     Rectangle { }
                     VerticalLayout {
@@ -394,7 +394,7 @@ export component AppWindow inherits Window {
                             Button { text: "Browse .iso"; enabled: !root.verifying; clicked => { root.browse-file(); } }
                         }
                         Text {
-                            text: "Your own copy of Condemned: its Games on Demand package (534507D2), a disc image (.iso), or the extracted files with default.xex. Downloads, Desktop and Documents are searched; it is only read, never changed or sent anywhere.";
+                            text: "Your own copy of Condemned 2: its Games on Demand package (534507EF), a disc image (.iso), or the extracted files with default.xex. Downloads, Desktop and Documents are searched; it is only read, never changed or sent anywhere.";
                             font-family: Theme.mono; font-size: 12px; color: Theme.dim; wrap: word-wrap;
                         }
                         if root.evidence.length == 0: Rectangle {
@@ -683,7 +683,7 @@ export component AppWindow inherits Window {
                 spacing: 10px;
                 Text { text: "ABOUT"; font-size: 24px; font-weight: 700; color: Theme.text; }
                 Text {
-                    text: "Condemned native PC port, launcher " + root.version + ".\nA fan port built on your PC from your own copy of the game. No game files are included or downloaded.\nThird-party licences: docs/third-party-licenses.md.";
+                    text: "Condemned 2 native PC port, launcher " + root.version + ".\nA fan port built on your PC from your own copy of the game. No game files are included or downloaded.\nThird-party licences: docs/third-party-licenses.md.";
                     font-family: Theme.mono; font-size: 13px; color: Theme.dim; wrap: word-wrap;
                 }
                 AboutSlint { }

@@ -1,7 +1,7 @@
-//! Step 2, Locate Evidence: finds the player's own copy of Condemned and checks it against
+//! Step 2, Locate Evidence: finds the player's own copy of Condemned 2 and checks it against
 //! the manifest (manifest.rs) with SHA-256. Reads three kinds of copy:
 //!
-//! * a Games on Demand package: `534507D2\00007000\<header>` plus `<header>.data\Data0000...`.
+//! * a Games on Demand package: `534507EF\00007000\<header>` plus `<header>.data\Data0000...`.
 //!   It is read in place: the data files hold the disc's game partition in 0xCC000-byte runs
 //!   between 0x1000-byte hash blocks, the layout tools/god2iso.py turns into an image;
 //! * a disc image (`.iso`): the bare game partition as god2iso.py writes it, or a full
@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-pub const TITLE_ID: &str = "534507D2";
+pub const TITLE_ID: &str = "534507EF";
 const SECTOR: u64 = 2048;
 const GDF_MAGIC: &[u8; 20] = b"MICROSOFT*XBOX*MEDIA";
 /// Where the game partition may start: god2iso's bare partition, then XGD2, XGD1, XGD3 discs.
@@ -56,7 +56,7 @@ pub fn classify(path: &Path) -> Option<Candidate> {
         if path.join(manifest::XEX).is_file() {
             return Some(Candidate { kind: Kind::Folder, path: path.into(), size: dir_size(path) });
         }
-        // 534507D2, its 00007000, or the .data folder: find the header next to the data.
+        // 534507EF, its 00007000, or the .data folder: find the header next to the data.
         let mut dirs = vec![path.to_path_buf(), path.join("00007000"), path.join(TITLE_ID).join("00007000")];
         if let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) {
             if let Some(header) = name.strip_suffix(".data") {
@@ -144,7 +144,7 @@ fn scan_dir(dir: &Path, depth: u32, found: &mut Vec<Candidate>) {
                 continue;
             }
             // Another game's extracted folder has a default.xex too: the search lists only
-            // folders whose default.xex has Condemned's size (Browse takes any).
+            // folders whose default.xex has Condemned 2's size (Browse takes any).
             let xex = p.join(manifest::XEX);
             let condemned2_xex = xex.metadata().is_ok_and(|m| m.len() == xex_size());
             if name.eq_ignore_ascii_case(TITLE_ID) || condemned2_xex {
@@ -156,7 +156,8 @@ fn scan_dir(dir: &Path, depth: u32, found: &mut Vec<Candidate>) {
             if depth > 0 {
                 scan_dir(&p, depth - 1, found);
             }
-        } else if name.ends_with(".iso") && entry.metadata().is_ok_and(|m| m.len() >= 1 << 30) {
+        } else if name.ends_with(".iso") && entry.metadata().is_ok_and(|m| m.len() >= manifest::total_size()) {
+            // An image smaller than the game's files cannot hold them (another game's disc).
             if let Some(c) = classify(&p) {
                 found.push(c);
             }
@@ -444,8 +445,8 @@ pub fn verify(candidate: &Candidate, progress: &mut Progress) -> Verdict {
         verdict.files.push(FileResult { path: want.path, state });
         if n == 0 && state != FileState::Match {
             verdict.error = Some(match state {
-                FileState::Missing => "no default.xex: this is not Condemned".into(),
-                _ => "default.xex does not match Condemned's (title 534507D2, the retail release)".into(),
+                FileState::Missing => "no default.xex: this is not Condemned 2".into(),
+                _ => "default.xex does not match Condemned 2's (title 534507EF, the retail release)".into(),
             });
             return verdict;
         }
@@ -488,11 +489,13 @@ mod tests {
 
     #[test]
     fn manifest_matches_phase0() {
-        // docs/phase0.md: 27 files, 3,633,799,676 bytes; default.xex 9D2DBD7A...
-        assert_eq!(manifest::FILES.len(), 27);
-        assert_eq!(manifest::total_size(), 3_633_799_676);
+        // docs/phase0.md: 86 files, 7,279,317,482 bytes, less $systemupdate (1 file, 7,237,632);
+        // default.xex 554B2AE2...
+        assert_eq!(manifest::FILES.len(), 85);
+        assert_eq!(manifest::total_size(), 7_279_317_482 - 7_237_632);
         let xex = manifest::FILES.iter().find(|f| f.path == manifest::XEX).unwrap();
-        assert!(xex.sha256.starts_with("9D2DBD7A709B68F5"));
+        assert!(xex.sha256.starts_with("554B2AE2C3ABFE6F"));
+        assert_eq!(xex.size, 10_137_600);
     }
 
     #[test]
@@ -570,7 +573,7 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        for (path, kind) in [(dir.join("god"), Kind::God), (dir.join("iso").join("Condemned.iso"), Kind::Iso), (dir.join("extracted"), Kind::Folder)] {
+        for (path, kind) in [(dir.join("god"), Kind::God), (dir.join("condemned2.iso"), Kind::Iso), (dir.join("game"), Kind::Folder)] {
             let c = scan(&[path.clone()], 3).into_iter().next().or_else(|| classify(&path)).unwrap_or_else(|| panic!("{path:?}"));
             assert_eq!(c.kind, kind);
             let start = std::time::Instant::now();

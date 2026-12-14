@@ -64,3 +64,9 @@ the Drive folder). Every guest address in this project is for this build.
 
 Archive extension is `.Arch02` (vs *Condemned*'s `.Arch00`): the archive format changed (spec §15, re-verify).
 No `MaxFPS` in `autoexec.cfg`, unlike *Condemned*.
+
+## Launcher manifest
+
+`launcher/src/manifest.rs` lists the 85 files of the game partition that the port reads, with
+their sizes and SHA-256 (7,272,079,850 bytes). It covers every extracted file except
+`$systemupdate\` and was computed from `source\game\` on 2026-12-14.

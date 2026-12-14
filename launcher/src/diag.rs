@@ -121,7 +121,7 @@ pub fn run() -> Report {
     Report { rows, tier_title, tier_body, tier_level }
 }
 
-/// Outside Windows the game runs on Vulkan 1.3 (docs/phase6-vulkan.md): the same tiers, from
+/// Outside Windows the game runs on Vulkan 1.3 (docs/phase6-linux.md): the same tiers, from
 /// what Vulkan reports.
 fn vulkan_report(gpu: Gpu, mut rows: Vec<Row>) -> Report {
     let (major, minor, patch) = (gpu.vulkan >> 22, (gpu.vulkan >> 12) & 0x3FF, gpu.vulkan & 0xFFF);

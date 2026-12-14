@@ -11,9 +11,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Room a build needs. Measured (M4): 5.4 GB (game files 3.4, the port's build 1.7,
-/// generated code 0.2, XenonRecomp 0.06), plus room for the shader cache and logs.
-pub const BUILD_SPACE: u64 = 8 << 30;
+/// Room a build needs. Measured (Phase 7, 2026-12-14): 8.7 GB for builds/current (the game
+/// files 7.3 GB, unpacked xex, generated code, XenonRecomp and the port's build), plus room
+/// for the shader and pipeline caches, saves and logs.
+pub const BUILD_SPACE: u64 = 12 << 30;
 
 thread_local! {
     /// Step 2's state, on the UI thread; worker threads reach it through invoke_from_event_loop.
@@ -176,14 +177,14 @@ fn start_verify(app: &AppWindow, state: &Rc<RefCell<State>>, index: usize) {
                 let _ = crate::setup::write_setting(&root, "Evidence", &candidate.path.display().to_string());
                 crate::step3::refresh(&app, &root);
                 let via = if candidate.kind == Kind::Folder { "" } else { ", read in place" };
-                (format!("Condemned (534507D2): all 27 files match, {:.1} s{via}. Ready for step 3.", seconds), 0)
+                (format!("Condemned 2 (534507EF): all {} files match, {:.1} s{via}. Ready for step 3.", crate::manifest::FILES.len(), seconds), 0)
             } else if verdict.cancelled {
                 ("cancelled".to_string(), 1)
             } else if let Some(error) = &verdict.error {
                 (error.clone(), 2)
             } else {
                 let bad = verdict.files.iter().filter(|f| f.state != FileState::Match).count();
-                (format!("{bad} of 27 files do not match: the copy is damaged or incomplete"), 2)
+                (format!("{bad} of {} files do not match: the copy is damaged or incomplete", crate::manifest::FILES.len()), 2)
             };
             app.set_verify_progress(if level == 0 { 1.0 } else { app.get_verify_progress() });
             app.set_verify_status(status.into());
@@ -208,7 +209,7 @@ pub fn install(app: &AppWindow, data_dir: PathBuf) -> Rc<RefCell<State>> {
     let (weak, s) = (app.as_weak(), state.clone());
     app.on_browse_folder(move || {
         if let Some(app) = weak.upgrade() {
-            let picked = rfd::FileDialog::new().set_title("Your copy of Condemned: its folder").pick_folder();
+            let picked = rfd::FileDialog::new().set_title("Your copy of Condemned 2: its folder").pick_folder();
             add_picked(&app, &s, picked);
         }
     });
@@ -216,7 +217,7 @@ pub fn install(app: &AppWindow, data_dir: PathBuf) -> Rc<RefCell<State>> {
     app.on_browse_file(move || {
         if let Some(app) = weak.upgrade() {
             let picked = rfd::FileDialog::new()
-                .set_title("Your copy of Condemned: a disc image or a GOD package's header file")
+                .set_title("Your copy of Condemned 2: a disc image or a GOD package's header file")
                 .add_filter("Disc image", &["iso"])
                 .add_filter("Any file (GOD header)", &["*"])
                 .pick_file();

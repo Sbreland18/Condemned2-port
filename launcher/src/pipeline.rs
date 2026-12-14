@@ -5,13 +5,14 @@
 //!  1. Pre-flight: the build tools are found (never installed) and the disk has room.
 //!  2. Game files: read straight out of the GOD package or disc image (what God2ISO and
 //!     extract-xiso do, without the intermediate image) or copied from the folder.
-//!  3. XEX: `XexTool -e u -c u`, then the SHA-256 of default_unpacked.xex is checked.
+//!  3. XEX: tools/xex_unpack.py (pure Python, every OS; the same bytes as `XexTool -e u -c u`),
+//!     then the SHA-256 of default_unpacked.xex is checked.
 //!  4. XenonRecomp, the recompiler, is built from its submodule.
 //!  5. The PowerPC code is recompiled to C++ (shaders are translated by XenosRecomp inside
 //!     the game, at run time).
 //!  6. The port is configured with CMake, pointed at this build's data and generated code.
 //!  7. The port is compiled (Ninja's [n/m] gives the progress).
-//!  8. Shader prep: `Condemned --prebuild-shaders` fills the shader cache.
+//!  8. Shader prep: `Condemned2 --prebuild-shaders` fills the shader cache.
 //!
 //! Every step writes to one log in `<data>\logs`. A step whose result is already there is
 //! skipped, so a cancelled or failed build resumes where it stopped.
@@ -27,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// SHA-256 of default_unpacked.xex (docs/phase0.md).
-pub const UNPACKED_XEX_SHA256: &str = "82339F91B1708C2502639699C057EEB8A3AB3F167E5BC6BC720FC3E707D435F2";
+pub const UNPACKED_XEX_SHA256: &str = "E56BC0089E9614A03D1BC9CA4AF14BF41B18ADC4F69C4EA8762AD5C92DADEDAA";
 
 pub const STEPS: [&str; 8] = [
     "Pre-flight checks",
@@ -78,7 +79,7 @@ impl Paths {
         self.work.join("data")
     }
     pub fn game_dir(&self) -> PathBuf {
-        self.data().join("extracted")
+        self.data().join("game") // CONDEMNED2_DATA_DIR/game (CMakeLists.txt)
     }
     pub fn xex(&self) -> PathBuf {
         self.data().join("default_unpacked.xex")
@@ -90,13 +91,13 @@ impl Paths {
         self.work.join("port")
     }
     pub fn game_exe(&self) -> PathBuf {
-        self.port().join("runtime").join(format!("Condemned{}", std::env::consts::EXE_SUFFIX))
+        self.port().join("runtime").join(format!("Condemned2{}", std::env::consts::EXE_SUFFIX))
     }
     pub fn xenonrecomp_exe(&self) -> PathBuf {
         self.work.join("xenonrecomp").join("XenonRecomp").join(format!("XenonRecomp{}", std::env::consts::EXE_SUFFIX))
     }
-    pub fn xextool(&self) -> PathBuf {
-        self.source.join("tools").join("xextool").join("XexTool-windows-x64").join("XexTool.exe")
+    pub fn xex_unpack(&self) -> PathBuf {
+        self.source.join("tools").join("xex_unpack.py")
     }
     /// Whether a finished build is here.
     pub fn built(&self) -> bool {
@@ -127,10 +128,17 @@ fn find_on_path(env: &HashMap<String, String>, exe: &str) -> Option<PathBuf> {
 pub fn find_tools(source: &Path) -> Tools {
     let mut tools = Tools::default();
     if !cfg!(windows) {
-        // XexTool (step 3) and the port's recompiled build are Windows-only so far; the Linux
-        // launcher manages profiles and mods and launches a build (docs/phase7-launcher.md).
-        tools.problems.push("the one-click build runs on Windows for now (XexTool is Windows-only)".into());
+        // Linux (and the Steam Deck): clang / clang++ 18+, CMake, Ninja and Python 3 from the
+        // system's packages (docs/phase6-linux.md lists them), found on PATH.
         tools.env = std::env::vars().collect();
+        tools.clang_cl = find_on_path(&tools.env, "clang++");
+        tools.cmake = find_on_path(&tools.env, "cmake");
+        tools.ninja = find_on_path(&tools.env, "ninja");
+        tools.python = find_on_path(&tools.env, "python3");
+        if tools.clang_cl.is_none() || find_on_path(&tools.env, "clang").is_none() {
+            tools.problems.push("clang and clang++ (18 or newer) were not found: install them with your system's packages".into());
+        }
+        check_common(source, &mut tools);
         return tools;
     }
     let vswhere = PathBuf::from(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
@@ -186,6 +194,18 @@ pub fn find_tools(source: &Path) -> Tools {
     if tools.clang_cl.is_none() {
         tools.problems.push("LLVM's clang-cl (18 or newer) was not found: install LLVM for Windows".into());
     }
+    check_common(source, &mut tools);
+    tools
+}
+
+/// The C and C++ compilers CMake is given: clang-cl on Windows (MSVC's headers and libraries),
+/// clang / clang++ elsewhere.
+fn compilers() -> [&'static str; 2] {
+    if cfg!(windows) { ["-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl"] } else { ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"] }
+}
+
+/// The checks every OS shares: CMake, Ninja, Python 3 and the source tree's submodules.
+fn check_common(source: &Path, tools: &mut Tools) {
     if tools.cmake.is_none() {
         tools.problems.push("CMake (3.20 or newer) was not found".into());
     }
@@ -193,7 +213,7 @@ pub fn find_tools(source: &Path) -> Tools {
         tools.problems.push("Ninja was not found".into());
     }
     if tools.python.is_none() {
-        tools.warnings.push("Python 3 was not found: the PC Settings page will be missing from the game's menu".into());
+        tools.problems.push("Python 3 was not found: it unpacks default.xex (tools/xex_unpack.py)".into());
     }
     for sub in ["tools/XenonRecomp/CMakeLists.txt", "tools/XenosRecomp/CMakeLists.txt", "runtime/thirdparty/SDL/CMakeLists.txt", "runtime/thirdparty/zlib/CMakeLists.txt", "runtime/thirdparty/imgui/imgui.h"] {
         if !source.join(sub).is_file() {
@@ -201,9 +221,8 @@ pub fn find_tools(source: &Path) -> Tools {
         }
     }
     if !source.join("tools").join("config.toml").is_file() {
-        tools.problems.push(format!("{} is not the port's source tree (no tools\\config.toml)", source.display()));
+        tools.problems.push(format!("{} is not the port's source tree (no tools/config.toml)", source.display()));
     }
-    tools
 }
 
 struct Runner<'a> {
@@ -304,7 +323,7 @@ fn extract(r: &mut Runner, paths: &Paths, copy: &Candidate) -> io::Result<bool> 
     let mut wrote = false;
     let out_path = |rel: &str| -> io::Result<PathBuf> {
         // Paths come from the manifest only, so nothing can land outside `dest`.
-        let p = dest.join(rel.replace('/', "\\"));
+        let p = dest.join(rel.split('/').collect::<PathBuf>());
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -406,7 +425,7 @@ pub fn build(paths: &Paths, copy: &Candidate, report: &mut dyn Report, cancel: A
     let log = File::create(&log_path).map_err(|e| (0, e.to_string()))?;
     let _ = fs::remove_file(paths.work.join("build.ok"));
     let mut r = Runner { report, log, cancel, child };
-    r.line(&format!("Condemned launcher build: source {}, copy {} ({})", paths.source.display(), copy.path.display(), copy.kind.name()));
+    r.line(&format!("Condemned 2 launcher build: source {}, copy {} ({})", paths.source.display(), copy.path.display(), copy.kind.name()));
 
     macro_rules! step {
         ($i:expr, $body:expr) => {{
@@ -446,8 +465,8 @@ pub fn build(paths: &Paths, copy: &Candidate, report: &mut dyn Report, cancel: A
                 paths.work.display()
             ));
         }
-        if !paths.xextool().is_file() {
-            tools.problems.push(format!("XexTool was not found at {}", paths.xextool().display()));
+        if !paths.xex_unpack().is_file() {
+            tools.problems.push(format!("the source tree has no {}", paths.xex_unpack().display()));
         }
         let free = crate::diag::free_space(&paths.work).unwrap_or(u64::MAX);
         if free < crate::step2::BUILD_SPACE / 2 && !paths.port().is_dir() {
@@ -475,7 +494,12 @@ pub fn build(paths: &Paths, copy: &Candidate, report: &mut dyn Report, cancel: A
             Ok(Some("already there".into()))
         } else {
             let xex_in = paths.game_dir().join("default.xex");
-            r.run(2, cmd(&paths.xextool()).args(["-e", "u", "-c", "u", "-o"]).arg(paths.xex()).arg(&xex_in), &|_| None)
+            let python = tools.python.clone().unwrap_or_default();
+            let mut c = cmd(&python);
+            if python.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("py")) {
+                c.arg("-3");
+            }
+            r.run(2, c.arg("-I").arg(paths.xex_unpack()).arg(&xex_in).arg(paths.xex()), &|_| None)
                 .and_then(|_| sha256_file(&paths.xex()))
                 .and_then(|h| if h == UNPACKED_XEX_SHA256 { Ok(None) } else { Err(io::Error::other(format!("default_unpacked.xex has SHA-256 {h}, not phase0's"))) })
         }
@@ -493,7 +517,8 @@ pub fn build(paths: &Paths, copy: &Candidate, report: &mut dyn Report, cancel: A
                     .arg(paths.source.join("tools").join("XenonRecomp"))
                     .arg("-B")
                     .arg(&dir)
-                    .args(["-G", "Ninja", "-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl", "-DCMAKE_BUILD_TYPE=Release"]),
+                    .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"])
+                    .args(compilers()),
                 &|_| None,
             )
             .and_then(|_| r.run(3, cmd(&cmake).arg("--build").arg(&dir).args(["--target", "XenonRecomp"]), &ninja_progress))
@@ -526,11 +551,11 @@ pub fn build(paths: &Paths, copy: &Candidate, report: &mut dyn Report, cancel: A
             cmd(&cmake).arg("-S").arg(&paths.source).arg("-B").arg(paths.port()).args([
                 "-G",
                 "Ninja",
-                "-DCMAKE_C_COMPILER=clang-cl",
-                "-DCMAKE_CXX_COMPILER=clang-cl",
+                compilers()[0],
+                compilers()[1],
                 "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
-                &format!("-DCONDEMNED_DATA_DIR={}", slash(&paths.data())),
-                &format!("-DCONDEMNED_RECOMP_DIR={}", slash(&paths.recomp())),
+                &format!("-DCONDEMNED2_DATA_DIR={}", slash(&paths.data())),
+                &format!("-DCONDEMNED2_RECOMP_DIR={}", slash(&paths.recomp())),
             ]),
             &|_| None,
         )
@@ -604,7 +629,7 @@ mod tests {
     fn hashes_are_whole() {
         // docs/phase0.md, default_unpacked.xex
         assert_eq!(UNPACKED_XEX_SHA256.len(), 64);
-        assert!(UNPACKED_XEX_SHA256.starts_with("82339F91B1708C25026396"));
+        assert!(UNPACKED_XEX_SHA256.starts_with("E56BC0089E9614A03D1BC9"));
         for f in crate::manifest::FILES.iter() {
             assert_eq!(f.sha256.len(), 64, "{}", f.path);
         }

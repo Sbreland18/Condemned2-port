@@ -145,7 +145,7 @@ pub fn shortcut(launcher: &Path, icon: &Path) -> Vec<(String, Value)> {
     ]
 }
 
-/// Adds (or replaces) the Condemned shortcut in `vdf`, keeping a backup. Returns the backup.
+/// Adds (or replaces) the Condemned 2 shortcut in `vdf`, keeping a backup. Returns the backup.
 pub fn add_to(vdf: &Path, launcher: &Path, icon: &Path) -> io::Result<Option<PathBuf>> {
     let old = if vdf.is_file() { fs::read(vdf)? } else { Vec::new() };
     let mut list = parse(&old)?;

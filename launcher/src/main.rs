@@ -1,4 +1,4 @@
-//! The Condemned launcher, local builder and installer (CLAUDE.md §5.6; docs/phase7-launcher.md).
+//! The Condemned 2 launcher, local builder and installer (CLAUDE.md §5.6; docs/phase7-launcher.md).
 //!
 //! Command line (for tests and screenshots):
 //!   --step N          open on intake step N (1-3)
