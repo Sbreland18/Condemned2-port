@@ -154,8 +154,18 @@ the game data. No Linux machine with the game was available (owner, 2026-12-13).
   DXIL is embedded, because the Vulkan backend is the only one there, and it uses `-mavx`
   instead of `/arch:AVX`.
 - The Windows build is unchanged (same configure line, same shaders).
-- Linux check: the cloud build needs the NRD, ShaderMake and MathLib trees. Their GitHub archives
-  are blocked there, so the coordinator fetches the pinned commits by git.
+- First Linux check (at `0c41460`, NRD, ShaderMake and MathLib placed from the pinned commits by git)
+  found two problems:
+  - NRD's own CMakeLists.txt needs **CMake 3.30**, and Ubuntu 24.04 ships 3.28.3. Configure now
+    prints "NVIDIA NRD: needs CMake 3.30 or newer …, left out" instead of failing.
+    - Linux prerequisite for the denoiser: CMake 3.30+ (`pip install cmake`, or Kitware's apt
+      repository).
+  - `dxc-linux` could not load `libdxcompiler.so`: its RPATH `$ORIGIN/../lib` misses the
+    submodule's `lib/x64`. ShaderMake now runs it through `generated/dxc-linux.sh`, which puts
+    that folder on `LD_LIBRARY_PATH`.
+- With `LD_LIBRARY_PATH` set by hand and CMake 4.4.4, the build passed: 31 SPIR-V headers,
+  `libNRD.a`, 691 targets, 0 errors, 0 warnings, ctest 12 passed and 1 skipped. The wrapper's
+  re-check is below.
 
 ## Milestone 5: HDR on Linux; the other §10 gaps
 

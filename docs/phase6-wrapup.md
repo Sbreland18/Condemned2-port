@@ -10,7 +10,7 @@ Details, commands and results are in `docs/phase6-linux.md`.
 | Present-wait pacing | Done. The Vulkan log says "FIFO (VSync), paced by present wait". The VSync latency comparison with D3D12 is open: VSync did not cap in scripted runs on this PC | milestone 2 section "Present wait" |
 | Steam Deck preset | Done. Auto on the Deck APU or `SteamDeck=1`. Off Windows it draws at native 1280x800, because there is no FSR build for Linux | milestone 4 |
 | Linux upscalers | Not available: the pinned SDKs ship Windows binaries only | milestone 5 |
-| NRD without `dxc.exe` | Done: SPIR-V-only NRD built with XenosRecomp's `dxc-linux` | milestone 4 |
+| NRD without `dxc.exe` | Done: SPIR-V-only NRD built with XenosRecomp's `dxc-linux` (through an `LD_LIBRARY_PATH` wrapper); needs CMake 3.30+ (NRD's own minimum), otherwise left out with a message | milestone 4 |
 | HDR on Linux | Done in code (HDR10 when the compositor offers it). Untested on hardware | milestone 5 |
 | Vulkan frame generation | Not available: same Windows-only SDKs | milestone 5 |
 | macOS | Not attempted | milestone 5 |

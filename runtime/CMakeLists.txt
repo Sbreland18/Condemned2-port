@@ -575,11 +575,18 @@ set(NRD_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/nrd-deps")
 if(WIN32)
     set(NRD_DXC_VK "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc.exe")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(NRD_DXC_VK "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc-linux")
+    # dxc-linux's RPATH ($ORIGIN/../lib) misses the submodule's lib/x64, where libdxcompiler.so
+    # is: a wrapper in the build folder runs it with that folder on LD_LIBRARY_PATH.
+    set(NRD_DXC_VK "${CMAKE_BINARY_DIR}/generated/dxc-linux.sh")
+    file(WRITE "${NRD_DXC_VK}" "#!/bin/sh\nLD_LIBRARY_PATH=\"${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\" exec \"${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc-linux\" \"\$@\"\n")
+    file(CHMOD "${NRD_DXC_VK}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 else()
     set(NRD_DXC_VK "")
 endif()
-if(NRD_DXC_VK AND EXISTS "${NRD_DIR}/Include/NRD.h" AND EXISTS "${NRD_DEPS_DIR}/shadermake/CMakeLists.txt"
+if(EXISTS "${NRD_DIR}/Include/NRD.h" AND CMAKE_VERSION VERSION_LESS 3.30)
+    # NRD's own CMakeLists.txt requires CMake 3.30.
+    message(STATUS "NVIDIA NRD: needs CMake 3.30 or newer (this is ${CMAKE_VERSION}), left out; the RT denoiser is unavailable")
+elseif(NRD_DXC_VK AND EXISTS "${NRD_DIR}/Include/NRD.h" AND EXISTS "${NRD_DEPS_DIR}/shadermake/CMakeLists.txt"
    AND EXISTS "${NRD_DEPS_DIR}/mathlib/ml.h")
     if(WIN32)
         # The newest Windows SDK's DXC compiles NRD's DXIL shaders (XenosRecomp's, older, otherwise).
