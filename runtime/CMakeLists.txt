@@ -570,15 +570,28 @@ add_test(NAME rt_linalg COMMAND LinAlgTest)
 # unavailable.
 set(NRD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/nrd")
 set(NRD_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/nrd-deps")
-# Windows only for now: its build uses dxc.exe and MSVC-style flags.
-if(WIN32 AND EXISTS "${NRD_DIR}/Include/NRD.h" AND EXISTS "${NRD_DEPS_DIR}/shadermake/CMakeLists.txt"
+# On Windows its shaders are DXIL (the newest Windows SDK's dxc.exe) and SPIR-V; elsewhere SPIR-V
+# only, compiled by XenosRecomp's Linux dxc (the Vulkan backend is the only one there).
+if(WIN32)
+    set(NRD_DXC_VK "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc.exe")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(NRD_DXC_VK "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc-linux")
+else()
+    set(NRD_DXC_VK "")
+endif()
+if(NRD_DXC_VK AND EXISTS "${NRD_DIR}/Include/NRD.h" AND EXISTS "${NRD_DEPS_DIR}/shadermake/CMakeLists.txt"
    AND EXISTS "${NRD_DEPS_DIR}/mathlib/ml.h")
-    # The newest Windows SDK's DXC compiles NRD's shaders (XenosRecomp's, older, otherwise).
-    file(GLOB NRD_SDK_DXC "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/10.*/x64/dxc.exe")
-    list(SORT NRD_SDK_DXC COMPARE NATURAL)
-    list(POP_BACK NRD_SDK_DXC NRD_DXC)
-    if(NOT NRD_DXC)
-        set(NRD_DXC "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc.exe")
+    if(WIN32)
+        # The newest Windows SDK's DXC compiles NRD's DXIL shaders (XenosRecomp's, older, otherwise).
+        file(GLOB NRD_SDK_DXC "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/10.*/x64/dxc.exe")
+        list(SORT NRD_SDK_DXC COMPARE NATURAL)
+        list(POP_BACK NRD_SDK_DXC NRD_DXC)
+        if(NOT NRD_DXC)
+            set(NRD_DXC "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc.exe")
+        endif()
+    else()
+        set(NRD_DXC "${NRD_DXC_VK}")
+        set(NRD_EMBEDS_DXIL_SHADERS OFF CACHE BOOL "" FORCE)
     endif()
     set(NRD_STATIC_LIBRARY ON CACHE BOOL "" FORCE)
     set(NRD_NRI OFF CACHE BOOL "" FORCE)
@@ -593,9 +606,14 @@ if(WIN32 AND EXISTS "${NRD_DIR}/Include/NRD.h" AND EXISTS "${NRD_DEPS_DIR}/shade
     set(SHADERMAKE_FIND_DXC_VK OFF CACHE BOOL "" FORCE)
     set(SHADERMAKE_FIND_FXC OFF CACHE BOOL "" FORCE)
     set(SHADERMAKE_DXC_PATH "${NRD_DXC}" CACHE FILEPATH "" FORCE)
-    set(SHADERMAKE_DXC_VK_PATH "${XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64/dxc.exe" CACHE FILEPATH "" FORCE)
+    set(SHADERMAKE_DXC_VK_PATH "${NRD_DXC_VK}" CACHE FILEPATH "" FORCE)
     add_subdirectory("${NRD_DIR}" "${CMAKE_BINARY_DIR}/nrd" EXCLUDE_FROM_ALL)
-    target_compile_options(NRD PRIVATE /arch:AVX) # MathLib's SSE3/SSSE3 paths; the port requires AVX
+    # MathLib's SSE3/SSSE3 paths; the port requires AVX.
+    if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        target_compile_options(NRD PRIVATE /arch:AVX)
+    else()
+        target_compile_options(NRD PRIVATE -mavx)
+    endif()
     # NRD's front-end HLSL (NRD.hlsli with its configuration inlined), for the shaders that
     # pack its inputs and unpack its output.
     file(READ "${NRD_DIR}/Shaders/NRD.hlsli" NRD_HLSLI)
@@ -613,7 +631,7 @@ if(WIN32 AND EXISTS "${NRD_DIR}/Include/NRD.h" AND EXISTS "${NRD_DEPS_DIR}/shade
     target_link_libraries(Condemned2Rt PRIVATE NRD)
     message(STATUS "NVIDIA NRD: found (${NRD_DIR}), shaders compiled with ${NRD_DXC}")
 else()
-    message(STATUS "NVIDIA NRD: not found (py tools/fetch_sdks.py) or not Windows; the RT denoiser is unavailable")
+    message(STATUS "NVIDIA NRD: not found (tools/fetch_sdks.py) or no DXC for this OS; the RT denoiser is unavailable")
 endif()
 
 # Host input (SDL3): gamepads, keyboard and mouse behind Kernel::InputProvider.

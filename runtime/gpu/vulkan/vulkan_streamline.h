@@ -46,7 +46,9 @@ namespace Rhi::Vulkan
         Streamline() = default;
         std::unique_ptr<State> m_state;
         bool m_dlss = false, m_dlss_rr = false;
-        bool m_reflex = false, m_pcl = false, m_reflex_low_latency = false;
+        [[maybe_unused]] bool m_reflex = false; // Streamline Vulkan builds only
+        [[maybe_unused]] bool m_pcl = false;
+        bool m_reflex_low_latency = false;
 
         friend std::unique_ptr<UpscalerBackend> CreateDlssUpscaler(Streamline* streamline, const UpscalerDesc& desc);
     };

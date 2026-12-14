@@ -193,7 +193,8 @@ private:
     // DLSS Ray Reconstruction (TraceQuery::guides): the resolve also writes its guides.
     TracePass m_restir_resolve_rr;
     std::unique_ptr<Rhi::Texture> m_rr_albedo, m_rr_normal, m_rr_specular, m_rr_hit_distance;
-    bool m_nrd = false, m_nrd_failed = false, m_nrd_checked = false;
+    bool m_nrd = false, m_nrd_failed = false;
+    [[maybe_unused]] bool m_nrd_checked = false; // NRD builds only
     // AMD FSR Ray Regeneration (TraceQuery::ray_regeneration; docs/phase5-rt.md "FSR Ray
     // Regeneration"): as NRD, one denoiser per tile with its own history and inputs, freed
     // after kNrdTileFrames frames unused. m_fsr_failed (the GPU has none, or it failed): NRD.
@@ -221,7 +222,7 @@ private:
     TracePass m_soft_shadow_pass, m_shadow_apply_pass;
     std::unique_ptr<NrdDenoiser> m_sigma;
     bool m_sigma_failed = false;
-    uint64_t m_soft_queries = 0;
+    [[maybe_unused]] uint64_t m_soft_queries = 0; // NRD builds only
     // A light's soft shadow of the last frames (red: lit, green: the frame it was written,
     // modulo 255, as n / 255), found again by the light's position. Two full-size R8G8
     // textures (2 x 2.5 MB at 1728x720): each frame's queries of the light (one per tile) read
@@ -239,7 +240,8 @@ private:
         Video::SceneCamera camera;      // of frame
     };
     std::vector<ShadowHistory> m_shadow_history;
-    uint64_t m_shadow_history_used = 0, m_shadow_history_queries = 0;
+    [[maybe_unused]] uint64_t m_shadow_history_used = 0; // NRD builds only
+    [[maybe_unused]] uint64_t m_shadow_history_queries = 0;
     // Static geometry cache (docs/phase5-rt.md "Static geometry cache"). The frame's BVH holds
     // only what the camera drew, so geometry off screen casts no shadow. Every frame a compute
     // pass finds each captured draw's world bounds, read back a few frames later. A draw whose

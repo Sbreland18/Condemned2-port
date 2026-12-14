@@ -242,7 +242,8 @@ SubtitleSize = normal
 # afterwards makes the preset custom. Choosing steam_deck in the game (PC Settings > Graphics)
 # writes the settings it stands for into this file once, for the Steam Deck's 1280x800 (16:10)
 # screen: Backend = vulkan, Borderless = on, AspectRatio = auto, VSync = on, FrameRateLimit = 60,
-# Upscaler = fsr, UpscalerMode = quality, DynamicResolution = 60, the ray-traced effects off,
+# Upscaler = fsr, UpscalerMode = quality, DynamicResolution = 60 (on Linux / SteamOS, where
+# the port has no FSR: Upscaler = off, DynamicResolution = off), the ray-traced effects off,
 # PerformanceOverlay = off. Each can still be changed afterwards. On the Deck's 16:10 screen
 # AspectRatio = auto gives a 1280x800 picture with the same width of view (above).
 # custom by default: auto and the levels turn ray-traced effects on, which stay off by default
@@ -251,10 +252,17 @@ Preset = custom
 )";
 
         // The settings the Steam Deck preset writes (Config::Preset), as graphics.ini lines.
+        // FSR only where the build has it: the pinned FidelityFX SDK ships Windows binaries,
+        // so on SteamOS / Linux the Deck draws at its native 1280x800 with no upscaler (and so
+        // no dynamic resolution, which scales the upscaler's input). Windows on a Deck keeps FSR.
         constexpr std::pair<const char*, const char*> kSteamDeckPreset[] = {
             {"Backend", "vulkan"},          {"Borderless", "on"},        {"AspectRatio", "auto"},
             {"VSync", "on"},                {"UnlockFrameRate", "on"},   {"FrameRateLimit", "60"},
+#ifdef _WIN32
             {"Upscaler", "fsr"},            {"UpscalerMode", "quality"}, {"DynamicResolution", "60"},
+#else
+            {"Upscaler", "off"},            {"DynamicResolution", "off"},
+#endif
             {"RtShadows", "off"},           {"RtAo", "off"},             {"RtReflections", "off"},
             {"RtGi", "off"},                {"RtPathTracing", "off"},    {"PerformanceOverlay", "off"},
         };

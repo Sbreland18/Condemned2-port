@@ -134,3 +134,49 @@ the game data. No Linux machine with the game was available (owner, 2026-12-13).
   three Vulkan trees from the pinned commits with `git fetch` + `git archive`, which do not match
   the pinned zip hashes.
 - A `git fetch` fallback in `fetch_sdks.py` is an open item.
+
+## Milestone 4: Steam Deck preset and NRD on Linux
+
+**Steam Deck preset** (`port_config.cpp`, `kSteamDeckPreset`):
+- It is chosen automatically on the Deck's APU ("AMD Custom GPU 0405" / "0932") or when SteamOS sets
+  `SteamDeck=1`. It was checked with `--simulate-gpu steamdeck` (Phase 5 milestone 10).
+- It wrote `Upscaler = fsr`, but the pinned FidelityFX SDK has only Windows binaries. On SteamOS that
+  meant a "Upscaler: not available" warning, with dynamic resolution scaling nothing.
+- Off Windows it now writes `Upscaler = off` and `DynamicResolution = off`, so the Deck draws at
+  its native 1280x800.
+- Windows on a Deck keeps FSR Quality with DRS 60.
+- The rest is unchanged: Vulkan, borderless, `AspectRatio = auto` (16:10 Vert+), VSync, 60 fps
+  cap, ray tracing off.
+
+**NRD on Linux** (`runtime/CMakeLists.txt`):
+- NRD's ShaderMake build had been Windows-only (§10 open gap "NRD built without dxc.exe").
+- Off Windows it now builds with SPIR-V shaders only, compiled by XenosRecomp's `dxc-linux`. No
+  DXIL is embedded, because the Vulkan backend is the only one there, and it uses `-mavx`
+  instead of `/arch:AVX`.
+- The Windows build is unchanged (same configure line, same shaders).
+- Linux check: the cloud build needs the NRD, ShaderMake and MathLib trees. Their GitHub archives
+  are blocked there, so the coordinator fetches the pinned commits by git.
+
+## Milestone 5: HDR on Linux; the other §10 gaps
+
+**HDR on Linux** (`gpu/display_info_posix.cpp`):
+- Linux has no portable "is this display in HDR mode" query; the compositor decides. A Wayland
+  compositor with HDR on (KDE Plasma 6, gamescope on a Steam Deck OLED or an HDR TV) offers the
+  surface an `A2B10G10R10` / `HDR10_ST2084` format, and without HDR it offers none.
+- The display is now reported as in HDR mode. The Vulkan swap chain uses HDR10 when the surface
+  offers it, and otherwise logs "the window's surface has no HDR10 format … presenting SDR".
+- Before, `HdrOutput = on` always gave SDR on Linux.
+- Peak and paper white use the backend's defaults (1000 nits, at most `kAutoPeakRatio` × paper
+  white; paper white 200), and `HdrPeak` / `HdrPaperWhite` override them.
+- Untested: there is no Linux HDR display here. It compiles in the cloud Linux build.
+
+**Other §10 gaps:**
+
+| Gap | State |
+|---|---|
+| Linux upscalers | Not available. The pinned FSR 3.1 / FSR 4, XeSS 3 and Streamline releases ship Windows DLLs only (FSR's Vulkan path loads `amd_fidelityfx_loader_vk.dll`). Builds say "not available on this OS", and the Steam Deck preset uses native resolution (milestone 4). A Linux build of FidelityFX from source would be new downloads and new work. |
+| NRD without `dxc.exe` | Done (milestone 4): SPIR-V via XenosRecomp's `dxc-linux`. |
+| HDR on Linux | Done, untested on hardware (above). |
+| Vulkan frame generation | Not available. DLSS FG, FSR FG and XeSS-FG on Vulkan are in the same Windows-only SDKs; on Windows the D3D12 backend has all three. |
+| macOS | Not attempted. MoltenVK has no transform feedback (the RT geometry path), guest memory needs a mapping without `memfd`, and there is no Mac here. |
+| Linux / Steam Deck game run | Not done. There is no Linux machine with the game and no Deck (owner, 2026-12-13). Every Linux part builds clean (Ubuntu 24.04, clang 18) and the unit tests pass. |

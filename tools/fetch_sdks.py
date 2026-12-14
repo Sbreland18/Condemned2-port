@@ -583,8 +583,13 @@ def main():
     ap.add_argument('--cache', help='a folder of archives already downloaded (checked like downloads)')
     args = ap.parse_args()
     failed = []  # names of the SDKs and trees with a problem
+    skipped = []  # Windows-only archives (CUDA's windows-x86_64 redist) on another OS
     for sdk in SDKS:
         print(sdk['name'])
+        if os.name != 'nt' and 'windows-x86_64' in sdk.get('archive', ''):
+            print('  skipped  (Windows only)')
+            skipped.append(sdk['name'])
+            continue
         try:
             if fetch_sdk(sdk, args.check, args.cache):
                 failed.append(sdk['name'])
@@ -593,14 +598,19 @@ def main():
             failed.append(sdk['name'])
     for tree in TREES:
         print(tree['name'])
+        if os.name != 'nt' and 'windows-x86_64' in tree.get('archive', ''):
+            print('  skipped  (Windows only)')
+            skipped.append(tree['name'])
+            continue
         try:
             if fetch_tree(tree, args.check, args.cache):
                 failed.append(tree['name'])
         except Exception as e:
             print('  FAILED   %s: %s' % (type(e).__name__, e))
             failed.append(tree['name'])
-    total = len(SDKS) + len(TREES)
-    print('\n%d of %d SDKs and source trees in place' % (total - len(failed), total))
+    total = len(SDKS) + len(TREES) - len(skipped)
+    print('\n%d of %d SDKs and source trees in place%s' % (total - len(failed), total,
+          ' (%d Windows-only skipped)' % len(skipped) if skipped else ''))
     for name in failed:
         print('  not in place: ' + name)
     return 1 if failed else 0

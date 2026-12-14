@@ -1270,7 +1270,7 @@ void main(uint3 id : SV_DispatchThreadID)
     constexpr float kAoRadius = 48.0f; // world units
     // Soft shadows: the weight of this frame's SIGMA output against the light's history (an
     // average over about 1 / weight frames where nothing changes).
-    constexpr float kShadowHistoryWeight = 0.1f;
+    [[maybe_unused]] constexpr float kShadowHistoryWeight = 0.1f; // used only in NRD builds
     constexpr uint32_t kAoRays = 12;
     constexpr char kAoShader[] = R"HLSL(
 static const uint kSolidMask = 1 | 4; // as the shadow shader's
