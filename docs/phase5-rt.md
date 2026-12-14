@@ -776,7 +776,7 @@ traces of the routine in the debug runs, the release routine in `mm42`):
 - Regenerating `menu_mouse.inc` gives an identical file. Builds: 0 warnings on `build\main` and
   `build\host`; ctest passes on both.
 
-**Limits.**
+**Limits** (as first shipped; the first three are closed by milestone 13c).
 - The pause menu's top tabs (Game Paused, Combos, Strategies and Tips, Forensics, Upgrades) are not
   a menu (LB / RB move them); the mouse leaves them to the shoulder buttons.
 - Lists that are not `Control.CMenu` menus (the Unlockables list) keep the cursor free and take the
@@ -784,5 +784,81 @@ traces of the routine in the debug runs, the release routine in `mm42`):
 - On a page with its own list next to the tabs (Options), hover moves the page's focus even while
   the tabs have the keys; a click then presses A on the tabs, which opens that page, and a second
   click picks the row.
+- The owner should try it by hand: scripted runs can't test a real mouse's feel or the keyboard.
+
+## Milestone 13c: pause tabs, the Unlockables list, one click on an Options row
+
+**What it does.** Closes the three limits milestone 13b left. A click on a pause-menu tab (Game
+Paused, Combos, Strategies and Tips, Forensics, Upgrades) switches to it; the game draws no hover
+highlight on these tabs (only the current one is marked), so hover does nothing there. Hover over
+the Unlockables list moves its selection, and a click is A on that row (it opens the picture when
+the item is unlocked; a locked one stays shut, as with the pad). On the Options screen, one click
+on a page row picks that row: the first click no longer goes to the tab.
+
+**How** (`tools/menu_mouse.py` explains each piece; `patches/menu_mouse.cpp`).
+- **Options** (`_global.options`, the screen clip `c_Options`): `generalFocus` says who has the keys,
+  the tabs (`MAIN_MENU`) or a page (`SETTINGS_MENUS`); A on the tabs starts the focused tab's page
+  (`StartAudioOptionsMenu()` and the rest, which reset the page's focus to 0), and in a page every
+  key goes to the page. The tabs' menu `g_Menu` is a `Control.CMenu` whose clip is the screen itself;
+  each page's clip is the screen's child. A new piece, `__MX`, runs before the row is chosen: a page
+  row under the cursor while the tabs have the keys enters the page with the screen's own A, and
+  then the row's focus is set as before, so the click is A on that row. A tab under the cursor while
+  a page has the keys gives them back with the page's own B ("ExitAudioOptionsMenu()"), so a click
+  on a tab opens it.
+- **Pause tabs** (`Monolith.CControl::CMenu::CPauseMenu`, excluded from edits because the Photo Mode
+  row edits it): LB / RB reach the menu as Left / Right (37 / 39), which move `m_nFocusIndex`
+  through the tabs; Combos is focus 0, Strategies 1, and Game Paused's rows and the last tabs use
+  2–9 depending on the menu's mode. The tabs' hit areas are `menuTabs.instance311`–`315`; their
+  names are text fields in the same strip, left to right. `__MX` sets the row to the strip and gives
+  this pause menu, at run time, its own `HandleKeyDown` (`__MW`); A with the cursor on the strip
+  counts the tab names left of the cursor (`__MK`), presses Left until Combos (at most eight), then
+  Left once more for Game Paused or Right to the tab. Every other key, and A anywhere else, goes to
+  the menu's own `HandleKeyDown`.
+- **List boxes** (`Control.CListBoxStack`, front end: the Unlockables list `CUnlockablesMenu` and
+  the Achievements list): they are not CMenu menus and define an empty `UpdateFocus`. Their
+  `FillFields`, which every move and fill runs, is wrapped (`__MS`) to mark each field clip with
+  the list and its place; hover (`__ML`) moves the list's index to the field's row with its own
+  `HandleKeyDown(38 / 40)` (`m_nIndex`, `m_nFirstDisplayed`), except while the Unlockables picture
+  is up (`CUnlockablesMenu.m_bIsFullscreen`: any key closes it).
+- **Room.** The new pieces did not fit the freed space, so the generator now also edits class tags
+  that span the archive's 64 KB chunks, in their last chunk only: the statements there lose their
+  traces, the pieces go in before the End or before the target of the class's `if` guard, and the
+  build checks the bytes before the chunk stay the same (a class whose guard is an `if` / `else`
+  around that place is refused: the first try put code where it never ran). The front end uses
+  2,600 of 2,913 freed bytes, the in-game movie 2,519 of 2,805.
+
+**Verified** (RTX 5090, D3D12, 1728x720 window, scratch folders `build\mm*`, `CONDEMNED2_AS_LOG=1`,
+release routine):
+- **Pause tabs** (`mm51`, `mm54`): clicks on Combos, Forensics, Game Paused, Upgrades, Game Paused
+  give "Now on frame : 3", 12, 5, 13, 5; with the focus on the Options row (frame 8), a click on
+  Strategies and Tips gives frame 4; pad RB then moves to Forensics (12) and pad LB from Upgrades
+  to Forensics; the contact sheets show each tab's page.
+- **Options in game** (`mm51`, `mm54`): click Options in the pause menu; hover over an Audio row
+  enters the page ("StartAudioOptionsMenu()") and selects the row; one click on Music volume is A
+  in the page ("CAudioOptions::HandleKeyDown"); hover over the Video tab gives the tabs the keys
+  ("ExitAudioOptionsMenu()"); a click on it opens it ("StartVideoOptionsMenu()"); the wheel and
+  pad B work there.
+- **Options in the front end** (`mm53`): the same, then a click on Controls ("ExitVideoOptionsMenu()",
+  "StartControlOptionsMenu()") and on Device opens PC Settings; right click closes it; pad Down, A
+  and B drive the tabs and the Audio page.
+- **Unlockables** (`mm52`): hover at three heights selects rows 2, 6 and 10 ("CListBoxStack setIndex
+  = …"); a click on the middle one moves back to row 6 and is A in the list ("HandleKeyDown(13) in
+  menu30"); pad Down moves to row 7; right click twice returns to the main menu.
+- **Regression** (`mm56`): main menu hover; Single Player, Start Mission, hover over Hard and Easy,
+  wheel down; right click back; Extras, Achievements (opens; right click closes), Unlockables.
+- **Keyboard:** as in 13b, scripted runs can't press real keys; they reach the menus as the pad's
+  buttons, the path checked above.
+- Regenerating `menu_mouse.inc` gives an identical file. Builds: 0 warnings on `build\main` and
+  `build\host`; ctest passes on both (`build\host` 13 / 13, `build\main` 21 / 21).
+
+**Limits.**
+- A click on a pause tab plays the tab sound once per step on the way (through Combos); the pages
+  show only the last one.
+- With the cursor resting on the pause tabs, pad A also switches to the tab under the cursor.
+- Unnamed rows are still found by their place among their siblings: on the Audio page the caption
+  under the first slider counts the texts above it and selects Speech volume (the sliders
+  themselves are exact).
+- Hover over an Options page enters it (the select sound plays), and hover over a tab leaves the
+  page (its settings are saved, as with B).
 - The owner should try it by hand: scripted runs can't test a real mouse's feel or the keyboard.
 

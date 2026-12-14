@@ -3,7 +3,8 @@
 Usage: python -I tools/menu_mouse.py <interface/common.bndl> > patches/menu_mouse.inc
 
 The menus (main menu, pause, Options and their pages, the multiplayer screens) are classes
-derived from Control.CMenu in two code movies of the player's own interface\\common.bndl: the
+derived from Control.CMenu (the Unlockables and Achievements lists: Control.CListBoxStack) in two
+code movies of the player's own interface\\common.bndl: the
 front end's and the in-game player's. None of them has mouse code. This adds one routine to each
 movie, shared by every menu class, and changes nothing else in the game's code:
 
@@ -36,21 +37,43 @@ run once when the class tag holding it is defined:
            over m_DifficultyFrames instead of m_nFocusIndex over m_FrameLabels.
   __MK     an unnamed row's index: how many rows are above it among its visible siblings with
            text, each text counted once (some menus draw every row twice, a shadow under it):
-           the Options page tabs, the Extras rows, the difficulty list's Normal row.
+           the Options page tabs, the Extras rows, the difficulty list's Normal row; and a pause
+           tab's, the tab names left of the cursor.
+  __MX     screens whose A goes elsewhere, before __MR: the Options screen (the tabs' clip, the
+           parent of each page's) holds the keys for its tabs (generalFocus MAIN_MENU) or for a
+           page; a page row hovered while the tabs have them is entered with the screen's own A
+           (13), a tab hovered while a page has them gets them back with the page's B (27), so
+           the click goes to the row under the cursor. In game, a tab of the pause menu (the
+           entity's parent is its menuTabs strip) sets __mh to the strip and gives the pause
+           menu __MW as its own HandleKeyDown. In the front end, a list box goes to __ML.
+  __MW     (in game) the pause menu's HandleKeyDown while the cursor is on its tab strip: A goes
+           to the tab under the cursor with the menu's own Left / Right (LB / RB): Left until
+           Combos (focus 0, which no Game Paused row has), then Left once more for Game Paused,
+           or Right to the tab. Every other key, and A anywhere else, is the menu's own.
+  __MS     (front end) wraps Control.CListBoxStack.prototype.FillFields (the original in __FF),
+           which every move and fill of a list box runs: each field clip is marked with the list
+           (__mm) and its place (__li); the list's stamp is for good (its fields go with it).
+  __ML     (front end) a list box's row: the field's place after the first one shown; the
+           list's index goes there with its own Up / Down (not while the Unlockables picture is
+           up: any key closes it).
   install  gfxExtensions = true; Mouse.addListener(_global); onMouseDown = onMouseMove; the
-           UpdateFocus wrapper; the tick's clip. It runs in a tag after Control.CMenu's and
-           after __MU's, __MF's and onMouseMove's; the others are looked up when used.
+           UpdateFocus and FillFields wrappers; the tick's clip. It runs in a tag after
+           Control.CMenu's and after __MU's, __MF's, __MS's and onMouseMove's; the others are
+           looked up when used.
 
 Right click (B), the wheel (Up / Down) and the cursor are the port's (runtime/input).
 MENU_MOUSE_DEBUG=1 adds traces of the entity, the menu and the row; 3 traces an unnamed row's
-siblings; 4 traces every UpdateFocus caller (for finding how a new screen is built; not for
-release).
+siblings (in game); 4 traces every UpdateFocus caller; 6 the row each entity gives (in game) (for
+finding how a new screen is built; not for release; the front end has no room for 1).
 
 The routine needs room: the pieces go into class tags that lose their trace(...) statements
 (debug output, not shown), removed with every branch, function size and block size recomputed
-(tools/avm1.py); build() packs the pieces into the tags that have room (a backtracking search), each before
-its tag's End. The tag keeps its length,
-so nothing else moves. No game data is stored: the tables are copy / literal operations over the
+(tools/avm1.py); build() packs the pieces into the tags that have room (a backtracking search),
+each before its tag's End. The tag keeps its length, so nothing else moves. A tag that spans the
+archive's 64 KB chunks is edited in its last chunk only: its statements there lose their traces
+and the pieces go in before the End or before the target of the class's guard (`if` the class is
+not defined yet), whichever comes first; the bytes before the chunk are checked to stay the same
+and the span starts at the chunk (split_at, suffix). No game data is stored: the tables are copy / literal operations over the
 player's own bytes (the literals are the port's code and recomputed numbers), checked by hashes
 before and after (patches/menu_mouse.cpp, RebuildSpan).
 """
@@ -171,7 +194,8 @@ def routine(pool, piece):
     if DEBUG == 4:
         u.push("UF ", r1, "m_szClassName").op("GetMember", "Add2").push(" ", r1, "m_mcMenu").op("GetMember").push("_visible").op("GetMember", "Add2", "Add2", "Trace")
     u.push(r1, "m_mcMenu").op("GetMember").push("__mm", r1).op("SetMember")
-    u.push(r1, "difficultyMenu_Ref").op("GetMember").push("__mm", r1).op("SetMember")
+    if FRONT_END:
+        u.push(r1, "difficultyMenu_Ref").op("GetMember").push("__mm", r1).op("SetMember")
     u.push(r2, r1, 2)
     g(u, "__UF")
     u.push("apply").op("CallMethod", "Return")
@@ -244,13 +268,17 @@ def routine(pool, piece):
     # row r7 (a menu of one row needs no name); the focus goes there with the menu's own Up /
     # Down and _global.__mh = the menu. Returns true for art that is not a row.
     w = Asm(P)
+    w.push(r3, r2, r1, 3)
+    g(w, "__MX")
+    w.push(UNDEF).op("CallMethod").if_("ret")
     w.push(r2).store(9).op("Pop")
     w.push(r1, "m_FrameLabels").op("GetMember").store(4).op("Pop")
     w.push("m_nFocusIndex").store(5).op("Pop")
-    w.push(r1, "m_bChoosingDifficulty").op("GetMember", "Not").if_("lbl")
-    w.push(r1, "m_DifficultyFrames").op("GetMember").store(4).op("Pop")
-    w.push("m_CurDiffSelected").store(5).op("Pop")
-    w.label("lbl")
+    if FRONT_END:
+        w.push(r1, "m_bChoosingDifficulty").op("GetMember", "Not").if_("lbl")
+        w.push(r1, "m_DifficultyFrames").op("GetMember").store(4).op("Pop")
+        w.push("m_CurDiffSelected").store(5).op("Pop")
+        w.label("lbl")
     w.push(0).store(7).op("Pop")
     w.push(r4, "length").op("GetMember").store(6).push(2).op("Less2").if_("row")  # one row
     # rows are found by their text: other art in a menu (a row's highlight, which reaches over
@@ -269,15 +297,15 @@ def routine(pool, piece):
     w.push(r2, "_parent").op("GetMember").store(2).op("Pop").jump("name")
     # no name: the row is the entity's rank from the top among its visible siblings with text
     w.label("rank")
-    w.push(r9, 1)
+    w.push(r9, "text").op("GetMember").push(r9, "_y").op("GetMember").push("_y", r9, "_parent").op("GetMember").push(4)
     g(w, "__MK")
     w.push(UNDEF).op("CallMethod").store(7).push(r6).op("Less2").if_("row")
     w.jump("ret")
     w.label("pass")
     w.push(True).op("Return")
     w.label("row")  # row r7: move the focus there (at most one pass over the rows)
-    if DEBUG == 1:
-        w.push("row ", r7).op("Add2", "Trace")
+    if DEBUG == 1 or (DEBUG == 6 and not FRONT_END):
+        w.push(r9, "_name").op("GetMember").push(" row ", r7).op("Add2", "Add2", "Trace")
     setg(w, "__mh", r1)
     w.label("mv")
     w.push(r1, r5).op("GetMember").store(8).push(r7).op("Equals2").if_("ret")
@@ -296,34 +324,152 @@ def routine(pool, piece):
 
     mark("__MR")
 
-    # rank (__MK: entity r1): how many rows are above it among its visible siblings with text,
-    # a row counted once per text (menus draw some rows twice, a shadow under the text)
+    # rank (__MK: clip r1, field r2, value r3, text r4): how many of the clip's visible children
+    # with text, other than text r4, have field r2 below r3, a text counted once (menus draw
+    # some rows twice, a shadow under the text): a row's rank from the top among its siblings
+    # (_y), a pause tab's from the left (_x)
     k = Asm(P)
-    k.push(0).store(4).op("Pop")
-    k.push(0, "Object").op("NewObject").store(5).push(r1, "text").op("GetMember").push(True).op("SetMember")
-    k.push(r1, "_parent").op("GetMember").store(2).op("Enumerate2")
+    k.push(0).store(5).op("Pop")
+    k.push(0, "Object").op("NewObject").store(6).push(r4, True).op("SetMember")
+    k.push(r1).op("Enumerate2")
     k.label("en")
-    k.store(3).push(NULL).op("Equals2").if_("ret")
-    if DEBUG == 3:
-        k.push(r2, r3).op("GetMember").store(3).push("_name").op("GetMember")
+    k.store(7).push(NULL).op("Equals2").if_("ret")
+    if DEBUG == 3 and not FRONT_END:
+        k.push(r1, r7).op("GetMember").store(7).push("_name").op("GetMember")
         for f in ("_x", "_y", "text"):
-            k.push(" " + f + "=").op("Add2").push(r3, f).op("GetMember", "Add2")
+            k.push(" " + f + "=").op("Add2").push(r7, f).op("GetMember", "Add2")
         k.op("Trace")
-    k.push(r2, r3).op("GetMember").store(3).push("text").op("GetMember").store(6).push(UNDEF).op("Equals2").if_("en")
-    k.push(r5, r6).op("GetMember").if_("en")  # a text counted already
-    k.push(r3, "_visible").op("GetMember", "Not").if_("en")
-    k.push(r3, "_y").op("GetMember").push(r1, "_y").op("GetMember", "Less2", "Not").if_("en")
-    k.push(r5, r6, True).op("SetMember")
+    k.push(r1, r7).op("GetMember").store(7).push("text").op("GetMember").store(4).push(UNDEF).op("Equals2").if_("en")
+    k.push(r6, r4).op("GetMember").if_("en")  # a text counted already
+    k.push(r7, "_visible").op("GetMember", "Not").if_("en")
+    k.push(r7, r2).op("GetMember").push(r3).op("Less2", "Not").if_("en")
+    k.push(r6, r4, True).op("SetMember")
     if DEBUG == 1:
-        k.push(r3, "_name").op("GetMember").push(" above").op("Add2", "Trace")
-    k.push(r4).op("Increment").store(4).op("Pop").jump("en")
+        k.push(r7, "_name").op("GetMember").push(" above").op("Add2", "Trace")
+    k.push(r5).op("Increment").store(5).op("Pop").jump("en")
     k.label("ret")
-    k.push(r4).op("Return")
+    k.push(r5).op("Return")
 
     mark("__MK")
 
+    # screens whose A goes elsewhere (__MX: menu r1, entity r2, marked clip r3; the Options
+    # screen r4 is the tabs' clip, the parent of a page's): a tab of the
+    # pause menu (the entity's parent is its menuTabs strip) is the menu's row for the click
+    # (__MW), its focus left alone (true: no other row); on the Options screen (the parent of a
+    # page's clip, with the tabs' g_Menu), a page row with the tabs holding the keys is entered
+    # first, with the screen's own A (as the tab's A would), so the page has the keys; a tab
+    # with a page holding them, the page's B (which leaves the page) gives them to the tabs
+    x = Asm(P)
+    if FRONT_END:  # a list box (__ML)
+        x.push(r1, "m_Fields").op("GetMember").push(UNDEF).op("Equals2").if_("menu")
+        x.push(r3, r1, 2)
+        g(x, "__ML")
+        x.push(UNDEF).op("CallMethod", "Return")
+        x.label("menu")
+    if not FRONT_END:
+        x.push(r2, "_parent").op("GetMember").push("_name").op("GetMember").push("menuTabs").op("Equals2", "Not").if_("opt")
+        x.push(r1, "HandleKeyDown")
+        g(x, "__MW")
+        x.op("SetMember")
+        setg(x, "__mh", r2)
+        x.push(True).op("Return")
+        x.label("opt")
+    x.push(r3).store(4).push("g_Menu").op("GetMember").push(UNDEF).op("Equals2", "Not").if_("scr")  # the tabs' clip is the screen
+    x.push(r3, "_parent").op("GetMember").store(4).op("Pop")
+    x.label("scr")
+    x.push(r4, "g_Menu").op("GetMember").store(3).push(UNDEF).op("Equals2").if_("no")
+    x.push(r4, "generalFocus").op("GetMember").push(r4, "MAIN_MENU").op("GetMember").op("Equals2").store(2).op("Pop")
+    x.push(r3, r1).op("Equals2").if_("tabs")
+    x.push(r2).op("Not").if_("no")
+    x.push(13).jump("key")
+    x.label("tabs")  # a tab with a page holding the keys: the page's B gives them back
+    x.push(r2).if_("no")
+    x.push(27)
+    x.label("key")
+    x.push(1, r4, "HandleKeyDown").op("CallMethod", "Pop")
+    x.label("no")
+    x.push(False).op("Return")
+
+    mark("__MX")
+
+    # list boxes (front end: Control.CListBoxStack, the Unlockables and Achievements lists, not
+    # CMenu menus). Their FillFields (every move and fill) goes through __MS (this r1, arguments
+    # r2), which marks each field clip with the list and its place (__li); the list's stamp is
+    # for good (its fields go with it). __ML (list r1, field clip r2): the list's index goes to
+    # the field's row with the list's own Up / Down, unless the Unlockables picture is up (a key
+    # would close it); true (no other row).
+    ms = Asm(P)
+    ms.push(r2, r1, 2)
+    g(ms, "__FF")
+    ms.push("apply").op("CallMethod", "Pop")
+    ms.push(r1, "__f", 999999999).op("SetMember")
+    ms.push(r1, "m_Fields").op("GetMember").store(3).op("Pop")
+    ms.push(0, r3, "GetNumElements").op("CallMethod").store(4).op("Pop")
+    ms.label("el")
+    ms.push(r4).op("Decrement").store(4).push(0).op("Less2").if_("ret")
+    ms.push(r4, 1, r3, "GetElement").op("CallMethod").store(5).push("__mm", r1).op("SetMember")
+    ms.push(r5, "__li", r4).op("SetMember").jump("el")
+    ms.label("ret")
+
+    mark("__MS")
+
+    ml = Asm(P)
+    ml.push("CUnlockablesMenu").op("GetVariable").push("m_bIsFullscreen").op("GetMember").if_("done")
+    ml.push(r1, "m_nFirstDisplayed").op("GetMember").push(r2, "__li").op("GetMember").op("Add2").store(3).op("Pop")
+    setg(ml, "__mh", r1)
+    ml.push(64).store(4).op("Pop")
+    ml.label("mv")
+    ml.push(r1, "m_nIndex").op("GetMember").store(5).push(r3).op("Equals2").if_("done")
+    ml.push(r4).op("Decrement").store(4).push(0).op("Less2").if_("done")
+    ml.push(38).push(r5, r3).op("Less2", "Not").if_("key")
+    ml.op("Pop").push(40)
+    ml.label("key")
+    ml.push(1, r1, "HandleKeyDown").op("CallMethod", "Pop").jump("mv")
+    ml.label("done")
+    ml.push(True).op("Return")
+
+    mark("__ML")
+
+    # A in the pause menu (this r1, arguments r2, key r3) with the cursor on its tab strip
+    # (r5) and no confirm box: the tab is r3 - 1, r3 the tab names left of the cursor; Left (LB)
+    # until Combos (focus 0, a focus no Game Paused row has), then Left once more for Game
+    # Paused, or Right (RB) to the tab. Anything else goes to the menu's own HandleKeyDown.
+    v = Asm(P)
+    v.push(r3, 13).op("Equals2", "Not").if_("plain")
+    v.push(r1, "m_bIsConfirmBoxEnabled").op("GetMember").if_("plain")
+    g(v, "__mh")
+    v.store(5).push("_parent").op("GetMember").push("_name").op("GetMember").push("menuTabs").op("Equals2", "Not").if_("plain")
+    v.push(r5, "_parent").op("GetMember").store(5).op("Pop")
+    v.push(UNDEF, r5, "_xmouse").op("GetMember").push("_x", r5, 4)
+    g(v, "__MK")
+    v.push(UNDEF).op("CallMethod").store(3).op("Pop")
+    v.push(8).store(6).op("Pop")
+    v.label("lf")
+    v.push(r1, "m_nFocusIndex").op("GetMember").push(0).op("Equals2").if_("at")
+    v.push(r6).op("Decrement").store(6).push(0).op("Less2").if_("at")
+    v.push(37).jump("key")
+    v.label("at")
+    v.push(r3, 2).op("Less2", "Not").if_("rt")
+    v.push(37, 1, r1, "HandleKeyDown").op("CallMethod", "Pop").jump("done")
+    v.label("rt")
+    v.push(r3).op("Decrement").store(3).push(2).op("Less2").if_("done")
+    v.push(39, 1, r1, "HandleKeyDown").op("CallMethod", "Pop").jump("rt")
+    v.label("key")
+    v.push(1, r1, "HandleKeyDown").op("CallMethod", "Pop").jump("lf")
+    v.label("done")
+    v.push(True).op("Return")
+    v.label("plain")
+    v.push(r2, r1, 2, r1, "__proto__").op("GetMember").push("HandleKeyDown").op("GetMember").push("apply").op("CallMethod", "Return")
+
+    mark("__MW")
+
+
     pieces = {
-        "__MK": (k, 7, 0x0002 | 0x0008 | 0x0020, ((1, "e"),)),
+        "__MX": (x, 4, 0x0002 | 0x0008 | 0x0020, ((1, "m"), (2, "e"), (3, "c"))),
+        "__MS": (ms, 5, 0x0001 | 0x0004 | 0x0020, ()),
+        "__ML": (ml, 5, 0x0002 | 0x0008 | 0x0020, ((1, "m"), (2, "c"))),
+        "__MW": (v, 7, 0x0001 | 0x0004 | 0x0020, ((3, "key"),)),
+        "__MK": (k, 8, 0x0002 | 0x0008 | 0x0020, ((1, "p"), (2, "f"), (3, "v"), (4, "t"))),
         "onMouseMove": (h, 10, 0x0002 | 0x0008 | 0x0020, ()),
         "__MF": (t, 4, 0x0001 | 0x0008 | 0x0020 | 0x0040, ()),
         "__MR": (w, 10, 0x0002 | 0x0008 | 0x0020, ((1, "m"), (2, "e"), (3, "c"))),
@@ -354,6 +500,12 @@ def routine(pool, piece):
     a.push(Reg(0), "UpdateFocus")
     g(a, "__MU")
     a.op("SetMember")
+    if FRONT_END:  # Control.CListBoxStack.prototype.FillFields goes through __MS
+        a.push("_global").op("GetVariable").push("__FF", "_global").op("GetVariable").push("Control").op("GetMember")
+        a.push("CListBoxStack").op("GetMember").push("prototype").op("GetMember").store(0).push("FillFields").op("GetMember", "SetMember")
+        a.push(Reg(0), "FillFields")
+        g(a, "__MS")
+        a.op("SetMember")
     # the tick: _root.createEmptyMovieClip('__mx', DEPTH).onEnterFrame = __MF
     a.push(DEPTH, "__mx", 2, "_root").op("GetVariable").push("createEmptyMovieClip").op("CallMethod")
     a.push("onEnterFrame")
@@ -362,8 +514,13 @@ def routine(pool, piece):
     return a.bytes()
 
 
-PIECES = ["onMouseMove", "__MR", "__MK", "__MF", "__MU", "install"]
-ORDERED = {"__MF", "__MU", "onMouseMove"}  # read by install when it runs: in its tag or an earlier one
+PIECES = ["onMouseMove", "__MR", "__MK", "__MX", "__MF", "__MU", "install"]
+
+
+def pieces_of():
+    """The pieces of the movie being built: the pause menu's tabs (__MW) are in the in-game one."""
+    return PIECES + (["__MS", "__ML"] if FRONT_END else ["__MW"])
+ORDERED = {"__MF", "__MU", "__MS", "onMouseMove"}  # read by install when it runs: in its tag or an earlier one
 
 
 def pad(n):
@@ -396,34 +553,82 @@ def defines(m, q, length):
     return None
 
 
+def split_at(movie_off, p, q, length):
+    """Where a tag that spans chunks is edited from: the start of its last chunk (movie offset),
+    or None for a tag inside one chunk."""
+    last = (movie_off + q + length - 1) // CHUNK
+    return None if (movie_off + p) // CHUNK == last else last * CHUNK - movie_off
+
+
+def suffix(items, split):
+    """The top-level items that may change, [first, last): from the first one at or after split
+    (all of them for None) to the End or, for a tag that spans chunks, to the first one a branch
+    from before split goes to (a class's `if (_global.X == undefined)` guard), which keeps its
+    place; the port's code goes in before last. None when such a branch goes into a function."""
+    if split is None:
+        return 0, len(items) - 1
+    first = next((i for i, it in enumerate(items) if it.orig is not None and it.orig >= split), len(items) - 1)
+
+    def walk(lst):
+        for it in lst:
+            yield it
+            if it.body:
+                yield from walk(it.body)
+    top = {id(it): i for i, it in enumerate(items)}
+    last = len(items) - 1
+    for it in walk(items[:first]):
+        if it.kind == "br" and it.target is not avm1.END:
+            i = top.get(id(it.target))
+            if i is None:
+                if it.target in list(walk(items[first:])):
+                    return None
+            elif i >= first:  # only a class's guard: an If among the first statements to the last items
+                if it.op != 0x9D or top.get(id(it), 99) > 12 or i < len(items) - 3:
+                    return None
+                last = min(last, i)
+    return first, last
+
+
 def candidates(m, movie_off):
-    """DoInitAction tags inside one chunk that other edits leave alone, with the bytes their trace
-    statements free: (offset, header end, length, freed, after Control.CMenu)."""
+    """DoInitAction tags that other edits leave alone, with the bytes their trace statements
+    free: (offset, header end, length, freed, after Control.CMenu, split). A tag that spans the
+    archive's chunks is edited in its last chunk only (split): the statements there lose their
+    traces, and build_tag checks the bytes before split stay as they are."""
     cmenu = m.find(b"::CMenu\0")
     out = []
     for code, p, q, length in movie_tags(m):
-        if code != 59 or (movie_off + p) // CHUNK != (movie_off + q + length - 1) // CHUNK:
+        if code != 59:
             continue
+        split = split_at(movie_off, p, q, length)
         body = bytes(m[q:q + length])
         if any(x in body for x in EXCLUDE_NAMES) or defines(m, q, length) in EXCLUDE_CLASSES:
             continue
         try:
             items = avm1.decode(m, q + 2, q + length)
-            freed = avm1.remove_traces(items)
+            span = suffix(items, split)
+            if span is None:
+                continue
+            freed = avm1.remove_traces(items[span[0]:span[1]])
         except ValueError:
             continue
         if freed > 40 and items[0].op == 0x88:
-            out.append((p, q, length, freed, p > cmenu))
+            out.append((p, q, length, freed, p > cmenu, split))
     return out
 
 
-def build_tag(m, p, q, tlen, names_of):
-    """The tag at p with its traces removed and the pieces in names_of before its End."""
+def build_tag(m, p, q, tlen, names_of, split=None):
+    """The tag at p with its traces removed and the pieces in names_of before its End; for a
+    tag that spans chunks (split), only the part from split on changes (the constant pool, at
+    the tag's start, too stays as it is): None when that does not hold."""
     start, end = q + 2, q + tlen
     items = avm1.decode(m, start, end)
     assert items[-1].kind == "act" and items[-1].op == 0, "no End"
     pool = read_pool(m, start)
-    freed = avm1.remove_traces(items)
+    first, last = suffix(items, split)
+    tail = items[first:last]
+    freed = avm1.remove_traces(tail)
+    items[first:last] = tail
+    last = first + len(tail)
     # names pushed more than once join the tag's constant pool when that is shorter
     avm1.LITERALS.clear()
     for piece in names_of:
@@ -431,6 +636,8 @@ def build_tag(m, p, q, tlen, names_of):
     ref = 2 if len(pool) < 256 else 3
     names = []
     for s, uses in sorted(avm1.LITERALS.items(), key=lambda x: -x[1]):
+        if split is not None:
+            break
         if len(pool) + len(names) >= 256:
             ref = 3
         if len(s) + 1 + ref * uses < (len(s) + 2) * uses:
@@ -441,13 +648,18 @@ def build_tag(m, p, q, tlen, names_of):
     code = b"".join(routine(pool + names, piece) for piece in names_of)
     if len(code) > freed:
         return None
-    items.insert(len(items) - 1, avm1.Item("new", -1, code + pad(freed - len(code))))
+    items.insert(last, avm1.Item("new", -1, code + pad(freed - len(code))))
     out = avm1.Out()
     out.copy(m, p, start - p)  # tag header + sprite id
-    avm1.encode(items, m, out)
+    try:
+        avm1.encode(items, m, out)
+    except KeyError:  # a branch into a removed trace from before split
+        return None
     assert len(out.data) == end - p, (len(out.data), end - p)
     check = avm1.decode(out.data, start - p, len(out.data))  # decodes again
     assert check[-1].op == 0
+    if split is not None and bytes(out.data[:split - p]) != bytes(m[p:split]):
+        return None
     return out, len(code), freed
 
 
@@ -465,12 +677,12 @@ def build(bndl, name, movie_off):
 
     def fits(p, pieces):
         c = by_offset[p]
-        return build_tag(m, c[0], c[1], c[2], pieces) is not None
+        return build_tag(m, c[0], c[1], c[2], pieces, c[5]) is not None
 
     # install goes in a tag after Control.CMenu's and after (or with, last) every ordered piece:
     # try each such tag, then place the pieces biggest first, backtracking over the tags (biggest
     # room first) that still take them
-    funcs = sorted((x for x in PIECES if x != "install"), key=lambda x: -len(routine([], x)))
+    funcs = sorted((x for x in pieces_of() if x != "install"), key=lambda x: -len(routine([], x)))
 
     def place(trial, i, host):
         if i == len(funcs):
@@ -495,7 +707,13 @@ def build(bndl, name, movie_off):
     result = []
     for p, pieces in sorted(plan.items()):
         c = next(c for c in cands if c[0] == p)
-        out, code, freed = build_tag(m, c[0], c[1], c[2], pieces)
+        out, code, freed = build_tag(m, c[0], c[1], c[2], pieces, c[5])
+        if c[5] is not None:  # the span starts at the chunk's start
+            cut = c[5] - p
+            rest = avm1.Out()
+            rest.data, rest.src = out.data[cut:], out.src[cut:]
+            assert all(x is None or x >= c[5] for x in rest.src)
+            out, p = rest, c[5]
         result.append((m, p, c[1] + c[2], out, code, freed, pieces))
     return result
 

@@ -12,10 +12,15 @@
 //    clips; a Mouse listener finds the row under the cursor (Scaleform's Mouse.getTopMostEntity,
 //    climbing to a marked clip, then the row's name against the menu's frame labels or, for an
 //    unnamed row, its place among its siblings) and moves the focus there with the menu's own
-//    HandleKeyDown(38 / 40); a click on a row is A (see 3). The routine sits where
+//    HandleKeyDown(38 / 40); a click on a row is A (see 3). Screens whose A goes elsewhere are
+//    set up first: an Options page row is entered while the tabs hold the keys (and a tab takes
+//    them back from a page), a click on a pause tab switches to it with the menu's Left / Right,
+//    and the list boxes (Control.CListBoxStack: Unlockables, Achievements) are marked through
+//    their FillFields. The routine sits where
 //    the tags' trace(...) statements were: each edited tag is rebuilt (RebuildSpan) from copy /
 //    literal operations over the player's own bytes, checked by hashes of the tag before and
-//    after, and keeps its length. Tags are found by their first 32 bytes in each decompressed
+//    after, and keeps its length (a tag that spans chunks: only its part in its last chunk,
+//    from the chunk's start). Tags are found by their first 32 bytes in each decompressed
 //    chunk (sub_82214CD8, patches/multiplayer_menu.cpp); a tag that differs is left alone, logged.
 // 2. The cursor. Scaleform movies get input from the game's movie object (Scaleform 1.2.40,
 //    the wrapper with vtable 0x8200B5C8; this+4 the GFxMovieView, this+12 / +16 the viewport's
