@@ -94,3 +94,43 @@ Carried over from *Condemned* and checked on Windows (RTX 5090, `walk2.txt`, `VS
   (remote access). Which display the window was on was not checked.
 - So this shows that present wait is set up and costs nothing. It does not show the VSync
   latency against D3D12. That check is left for a run on a known display (open item).
+
+## Milestone 3: Linux build with the Vulkan backend
+
+**Second cloud run** (at `cdc9218`):
+- The host-only build had 0 errors and 0 warnings. ctest: 12 passed, 1 skipped; `vfs_mods` passes.
+- With Vulkan-Headers, volk and VMA in place: "Vulkan backend: … found", 664 targets, 0 errors,
+  0 warnings, 58 s, ctest 12 passed and 1 skipped.
+- The executables built are the unit tests and `ArchExtract`. Host-only builds no game runner.
+
+**Found and fixed:**
+- **`tools/fetch_sdks.py` stopped on Linux.** DXC 1.10's zip stores names with `\`, and Python's
+  `zipfile` turns those into `/` only on Windows, so `z.open('bin/x64/dxc.exe')` raised KeyError.
+  - Archive entries are now looked up by their name with `/` separators (`members`).
+  - A failed SDK or source tree no longer stops the rest.
+  - The script ends with "N of M SDKs and source trees in place" and the names of any that are not.
+- **Misleading configure messages off Windows.**
+  - DXC now prints "DXC: 1.8 (the XenosRecomp submodule's Linux libdxcompiler.so; shader model 6.8
+    and lower, RtSer stays off)".
+  - FSR, XeSS and Streamline for Vulkan print "not available on this OS (… Windows binaries only)"
+    instead of "run tools/fetch_sdks.py".
+- **First-party names clang's `-Wall -Wextra` found unused** (report-only run):
+  - removed: `source` in `RenderDraw`, three dead globals in `kernel_input.cpp`, two unused status
+    constants in `kernel_objects.cpp`;
+  - left as they are: members used only in NRD / Streamline builds (`rt_scene.h`,
+    `vulkan_streamline.h`), and Vulkan's `-Wmissing-field-initializers` on `{sType}` initialisers.
+    The project's warning set does not enable either.
+
+**What a Linux build gets:**
+- the Vulkan backend, DXC 1.8 (shader model ≤ 6.8, so no SER) and SDL audio;
+- no DLSS, FSR, XeSS or NRD, because the pinned SDKs ship Windows binaries only;
+- no NRC or NTC.
+
+The full game executable needs the player's recompiled code, so it is built only on a machine with
+the game data. No Linux machine with the game was available (owner, 2026-12-13).
+
+**Limits:**
+- The cloud container's network refuses GitHub archive URLs. The coordinator therefore placed the
+  three Vulkan trees from the pinned commits with `git fetch` + `git archive`, which do not match
+  the pinned zip hashes.
+- A `git fetch` fallback in `fetch_sdks.py` is an open item.

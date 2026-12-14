@@ -158,9 +158,6 @@ namespace
     size_t g_replay_turn_next = 0;
     bool g_replay = false;
     const auto g_start = std::chrono::steady_clock::now();
-    uint32_t g_packet = 0;
-    uint16_t g_last_buttons = 0;
-    std::atomic<bool> g_logged_idle{false};
 
     double Seconds()
     {

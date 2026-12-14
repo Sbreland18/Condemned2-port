@@ -494,6 +494,12 @@ def fetch_archive(url, digest, cache):
     return archive
 
 
+def members(z):
+    """An archive's file entries by their name with '/' separators. Some archives (DXC's) store
+    names with '\\', which Python's zipfile turns into '/' only on Windows."""
+    return {info.filename.replace('\\', '/'): info for info in z.infolist()}
+
+
 def fetch_tree(tree, check, cache):
     """Unpacks a pinned source archive into its folder; the number of problems (0 or 1)."""
     dest = os.path.join(ROOT, *tree['dest'].split('/'))
@@ -509,15 +515,15 @@ def fetch_tree(tree, check, cache):
         return 1
     try:
         with zipfile.ZipFile(archive) as z:
-            for info in z.infolist():
-                if not info.filename.startswith(tree['prefix']) or info.is_dir():
+            for name, info in members(z).items():
+                if not name.startswith(tree['prefix']) or info.is_dir():
                     continue
-                rel = info.filename[len(tree['prefix']):]
+                rel = name[len(tree['prefix']):]
                 if rel == 'LICENSE' and 'license_as' in tree:
                     rel = 'LICENSE.' + tree['license_as']
                 path = os.path.normpath(os.path.join(dest, *rel.split('/')))
                 if not path.startswith(os.path.normpath(dest) + os.sep):
-                    print('  REFUSED  ' + info.filename + ' (outside the folder)')
+                    print('  REFUSED  ' + name + ' (outside the folder)')
                     return 1
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with z.open(info) as src, open(path, 'wb') as f:
@@ -531,21 +537,17 @@ def fetch_tree(tree, check, cache):
         os.remove(archive)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--check', action='store_true', help='report only, download nothing')
-    ap.add_argument('--cache', help='a folder of archives already downloaded (checked like downloads)')
-    args = ap.parse_args()
+def fetch_sdk(sdk, check, cache):
+    """Fetches an SDK's pinned files; the number of problems."""
     bad = 0
-    for sdk in SDKS:
-        print(sdk['name'])
-        archive = None  # the release archive, downloaded once when a member is needed
+    archive = None  # the release archive, downloaded once when a member is needed
+    try:
         for rel, digest in sdk['files']:
             path = os.path.join(ROOT, sdk['dest'], *rel.split('/'))
             if os.path.isfile(path) and sha256(path) == digest:
                 print('  ok       ' + rel)
                 continue
-            if args.check:
+            if check:
                 print('  missing  ' + rel)
                 bad += 1
                 continue
@@ -553,23 +555,55 @@ def main():
             tmp = path + '.part'
             if 'archive' in sdk:
                 if archive is None:
-                    archive = fetch_archive(sdk['archive'], sdk['archive_sha256'], args.cache)
+                    archive = fetch_archive(sdk['archive'], sdk['archive_sha256'], cache)
                     if archive is None:
+                        return bad + 1
+                with zipfile.ZipFile(archive) as z:
+                    info = members(z).get(rel)
+                    if info is None:
+                        print('  MISSING  ' + rel + ' (not in the archive)')
                         bad += 1
-                        break
-                with zipfile.ZipFile(archive) as z, z.open(rel) as src, open(tmp, 'wb') as f:
-                    while chunk := src.read(1 << 20):
-                        f.write(chunk)
+                        continue
+                    with z.open(info) as src, open(tmp, 'wb') as f:
+                        while chunk := src.read(1 << 20):
+                            f.write(chunk)
             else:
                 download(sdk['base'] + rel, tmp)
             if not install(tmp, path, rel, digest):
                 bad += 1
+    finally:
         if archive is not None and os.path.exists(archive):
             os.remove(archive)
+    return bad
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('--check', action='store_true', help='report only, download nothing')
+    ap.add_argument('--cache', help='a folder of archives already downloaded (checked like downloads)')
+    args = ap.parse_args()
+    failed = []  # names of the SDKs and trees with a problem
+    for sdk in SDKS:
+        print(sdk['name'])
+        try:
+            if fetch_sdk(sdk, args.check, args.cache):
+                failed.append(sdk['name'])
+        except Exception as e:  # one SDK's failure (network, archive) does not stop the rest
+            print('  FAILED   %s: %s' % (type(e).__name__, e))
+            failed.append(sdk['name'])
     for tree in TREES:
         print(tree['name'])
-        bad += fetch_tree(tree, args.check, args.cache)
-    return 1 if bad else 0
+        try:
+            if fetch_tree(tree, args.check, args.cache):
+                failed.append(tree['name'])
+        except Exception as e:
+            print('  FAILED   %s: %s' % (type(e).__name__, e))
+            failed.append(tree['name'])
+    total = len(SDKS) + len(TREES)
+    print('\n%d of %d SDKs and source trees in place' % (total - len(failed), total))
+    for name in failed:
+        print('  not in place: ' + name)
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':

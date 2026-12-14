@@ -42,3 +42,5 @@
 | Neural textures on Vulkan (reported unavailable) and on AMD / Intel GPUs (DP4a decode, BC7 encode) | open: needs work / hardware | Phase 5 milestone 9 |
 | NRC in presets: works (160 fps with path tracing) but adds little in Rock Bottom; no preset turns it on. Recheck in a level lit less by baked maps | open: owner question | Phase 5 milestone 9 |
 | Vulkan present-wait VSync latency vs D3D12: present wait is set up ("paced by present wait"), but VSync did not cap either backend in the scripted runs here (173 fps; a virtual display adapter is present). Measure on a known 60 Hz display, and on the Deck | open | Phase 6 |
+| fetch_sdks.py: where GitHub archive URLs are blocked (some CI / cloud networks), fall back to `git fetch` of the pinned commit (the stamp records the commit; a `git archive` is not byte-identical to GitHub's zip) | open | Phase 6 milestone 3 |
+| Linux game run (full build with the recompiled code, Vulkan, SDL audio) and Steam Deck run: no Linux machine with the game data, no Deck (owner, 2026-12-13); WSL not installed | open: needs hardware | Phase 6 |

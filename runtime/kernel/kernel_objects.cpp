@@ -45,9 +45,7 @@ namespace
     constexpr uint32_t X_STATUS_INVALID_HANDLE = 0xC0000008;
     constexpr uint32_t X_STATUS_INVALID_PARAMETER = 0xC000000D;
     constexpr uint32_t X_STATUS_NO_MEMORY = 0xC0000017;
-    constexpr uint32_t X_STATUS_OBJECT_TYPE_MISMATCH = 0xC0000024;
     constexpr uint32_t X_STATUS_MUTANT_NOT_OWNED = 0xC0000046;
-    constexpr uint32_t X_STATUS_SEMAPHORE_LIMIT_EXCEEDED = 0xC0000047;
 
     constexpr uint8_t kTypeNotificationEvent = 0;
     constexpr uint8_t kTypeSynchronizationEvent = 1;

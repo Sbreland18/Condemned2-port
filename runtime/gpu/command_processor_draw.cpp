@@ -837,7 +837,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
                                   const CompiledShader& vs, const CompiledShader& ps)
 {
     using namespace Reg;
-    const uint32_t prim = initiator & 0x3F, source = (initiator >> 6) & 3, index_count = initiator >> 16;
+    const uint32_t prim = initiator & 0x3F, index_count = initiator >> 16;
     if (index_count == 0)
     {
         if (Tracing())
