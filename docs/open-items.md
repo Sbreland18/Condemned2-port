@@ -47,3 +47,7 @@
 | HDR on Linux (compositor-offered HDR10 surface format): untested on an HDR Linux display / Steam Deck OLED | open: needs hardware | Phase 6 milestone 5 |
 | Linux upscalers and Vulkan frame generation: pinned FSR / XeSS / Streamline ship Windows binaries only | open | Phase 6 milestone 5 |
 | macOS: MoltenVK lacks transform feedback; guest memory without memfd | not attempted | Phase 6 milestone 5 |
+| Launcher release: first v* tag, GitHub Release uploads, hosted download page, code signing | owner | Phase 7 |
+| AppImage: needs appimagetool (new download, owner approval) | open | Phase 7 milestone 3 |
+| Add to Steam on a real Steam install (Steam closed, backup kept) | owner | Phase 7 |
+| Linux one-click build with the game and the Linux launcher window | open: needs hardware | Phase 7 |

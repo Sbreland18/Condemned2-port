@@ -15,7 +15,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 launcher=$(cd "$here/../.." && pwd)
-bin="$launcher/target/release/Condemned2Launcher"
+bin="${CARGO_TARGET_DIR:-$launcher/target}/release/Condemned2Launcher"
 tool=${APPIMAGETOOL:-$(command -v appimagetool || command -v appimagetool-x86_64.AppImage || true)}
 
 [ -x "$bin" ] || { echo "no $bin: run 'cargo build --release --locked' first" >&2; exit 1; }

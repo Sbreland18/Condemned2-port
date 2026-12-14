@@ -52,3 +52,49 @@ So step 2 refused the owner's real copy, and step 3 could not have built the por
 **Limits:**
 - The Linux one-click build is untested, because there is no Linux machine with the game. Its
   configure and compile are the same commands the cloud Linux build runs (Phase 6).
+
+## Milestone 2: install, uninstall and the rest of §11
+
+**Install and uninstall** (scratch folders, so the owner's `%LOCALAPPDATA%` and Start Menu were not
+touched):
+- `--local-appdata build/p70/inst/la --shortcut-dir build/p70/inst/sc --no-relaunch --choose install`
+  copied the launcher to `Condemned2Launcher\` and made `Condemned 2 Launcher.lnk`. It created the
+  builds, logs, mods and profiles folders and `launcher.ini`.
+- `--uninstall 2500` (keep profiles): removed the builds and logs and kept profiles, mods and
+  settings.
+- `--uninstall 2500 --remove-profiles` (with `--shortcut-dir`): removed the shortcut and every
+  folder, and the launcher removed itself. Nothing was left.
+
+**Carried over unchanged:**
+- covered by `cargo test`:
+  - the Mods tab (`library_order_and_assembly`);
+  - the opt-in upscaler modules (`modules_come_and_go`);
+  - Add to Steam (`shortcuts_round_trip_and_add`: read, add or replace, read back);
+  - Save All Logs (`bundle_has_logs_and_settings_but_no_saves`);
+  - Stable / Nightly updates (`channels_changelog_and_apply`);
+- code only, not exercised this phase:
+  - profiles;
+  - the DLSS 5 own-files slot;
+  - the "Steam is running" refusal and its `shortcuts.vdf` backup;
+  - synthesised UI sounds;
+  - the hardware diagnostic's Vulkan branch (Linux).
+
+**Not applicable:** the Title Update slot. Phase 0 targets the base xex, and no TU exists in the
+owner's dump.
+
+## Milestone 3: Linux launcher
+
+Cloud Linux run at `21570dd` (Ubuntu 24.04.5, clang 18.1.3; the coordinator's container):
+- `cargo build --release` with Rust 1.100.1 from `rust-toolchain.toml`: 0 warnings, 3m12s. The
+  binary is 28.5 MB; Slint loads X11 / Wayland / GL at run time.
+- `cargo test --release`: 24 passed, 0 failed, 3 ignored (by hand), 0 warnings.
+- `make-appimage.sh`: appimagetool is not in the container and was not downloaded. The script
+  stops with "appimagetool not found: put it on PATH or set APPIMAGETOOL", as intended.
+  - It now also finds the binary under `$CARGO_TARGET_DIR`.
+- The same run checked the port's C++ build with NRD, both with CMake 3.28 (NRD left out with
+  its message) and with CMake 4.4.4 (31 SPIR-V shaders, `libNRD.a`, 691 targets). Both had
+  0 warnings, and ctest gave 12 passed and 1 skipped.
+
+**Limits:**
+- No AppImage was made: appimagetool is a new download, the owner's call (CLAUDE.md §2).
+- The Linux launcher's window was not opened: the cloud container has no display.
