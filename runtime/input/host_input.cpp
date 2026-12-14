@@ -628,6 +628,12 @@ void HostInput::QueueKeystrokes(uint32_t user, const Kernel::PadState& pad, uint
     }
 }
 
+void HostInput::ScriptPadButtons(uint16_t buttons)
+{
+    m_script_buttons = buttons;
+    m_script_until_ns = SDL_GetTicksNS() + 150'000'000ull;
+}
+
 void HostInput::Update()
 {
     std::optional<Bindings> changed;
@@ -645,6 +651,13 @@ void HostInput::Update()
     for (uint32_t user = 0; user < kUsers; user++)
         if (m_pads[user] != nullptr)
             gamepads[user] = ReadGamepad(m_pads[user]);
+    if (m_script_buttons != 0)
+    {
+        if (now_ns < m_script_until_ns)
+            gamepads[0].buttons |= m_script_buttons;
+        else
+            m_script_buttons = 0;
+    }
     UpdatePhotoMode(gamepads, seconds);
     if (Port::PcSettings::TakeOpenRequest())
         Port::PcSettings::Open();

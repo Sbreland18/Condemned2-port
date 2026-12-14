@@ -605,6 +605,10 @@ namespace
                 : m_owner(owner), m_backend(std::move(backend))
             {
             }
+            // A setting changed mid-game (PC Settings: an upscaler, or DLSS Ray Reconstruction
+            // turned on): the frame being recorded may already use this upscaler, so it goes only
+            // once that frame is submitted and the GPU is done with it (RetireUpscaler).
+            ~Upscaler() override { m_owner.RetireUpscaler(std::move(m_backend)); }
             const std::string& Name() const override { return m_backend->Name(); }
             void RenderSize(uint32_t& width, uint32_t& height) const override
             {
@@ -700,6 +704,21 @@ namespace
             m_constants_dirty = true;
             m_bound_pipeline = VK_NULL_HANDLE;
             return ok;
+        }
+
+        // An upscaler no longer wanted: freed now between frames, else after this frame's
+        // submission (EndFrame), after waiting for the GPU either way.
+        void RetireUpscaler(std::unique_ptr<Rhi::Vulkan::UpscalerBackend> backend)
+        {
+            if (backend == nullptr)
+                return;
+            if (!m_open)
+            {
+                WaitIdle();
+                backend.reset();
+                return;
+            }
+            m_retired_upscalers.push_back(std::move(backend));
         }
 
         // DLSS (vulkan_streamline.cpp), or nullptr without Streamline (logged).
@@ -829,6 +848,11 @@ namespace
                 return false;
             m_frames_submitted++;
             m_frames_ended.store(m_frames_submitted);
+            if (!m_retired_upscalers.empty())
+            {
+                WaitIdle();
+                m_retired_upscalers.clear();
+            }
             if (m_capture.buffer != VK_NULL_HANDLE)
                 WriteCapture(f);
             m_frame_slot = (m_frame_slot + 1) % kFramesInFlight;
@@ -3189,6 +3213,7 @@ namespace
             {
                 vkDeviceWaitIdle(m_device);
                 SaveDiskCache();
+                m_retired_upscalers.clear();
                 if (!m_cache_dir.empty())
                     LOG_GPU(INFO, "Vulkan: pipelines this run: %u pre-built and used, %u made (%zu pre-built unused)", m_prebuilt_hits,
                             m_pipelines_made, m_prebuilt.size() + m_prebuilt_compute.size());
@@ -5387,6 +5412,7 @@ namespace
         std::array<Frame, kFramesInFlight> m_frames;
         uint32_t m_frame_slot = 0;
         bool m_open = false;
+        std::vector<std::unique_ptr<Rhi::Vulkan::UpscalerBackend>> m_retired_upscalers; // RetireUpscaler
         uint64_t m_frame_number = 0; // frames opened so far; the open (or last) frame is m_frame_number
         uint64_t m_completed = 0;    // frames up to this number are done on the GPU (UINT64_MAX: all, at shutdown)
 

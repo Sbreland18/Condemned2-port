@@ -25,6 +25,7 @@ namespace Port
         std::string g_xui_schema_names, g_xui_schema_out; // set before the title starts
         std::string g_config_path;                         // set by LoadConfig
         std::vector<SettingsOwner*> g_settings_owners;     // AddSettingsOwner
+        std::atomic<uint32_t> g_generation{0};              // ConfigGeneration
         std::atomic<int> g_borderless_request{-1};         // -1 none, else 0 / 1
         std::atomic<bool> g_menu_active{false};
         std::mutex g_hdr_mutex;
@@ -780,6 +781,11 @@ Preset = custom
         return g_dlss5_status;
     }
 
+    uint32_t ConfigGeneration()
+    {
+        return g_generation.load(std::memory_order_acquire);
+    }
+
     bool SetConfigValue(const char* name, const std::string& value, bool from_preset)
     {
         const std::string line = std::string(name) + " = " + value;
@@ -789,6 +795,7 @@ Preset = custom
         if (Apply(in, "PC Settings", c, &values) != 1)
             return false;
         g_config = c;
+        g_generation.fetch_add(1, std::memory_order_release);
         {
             std::lock_guard lock(g_values_mutex);
             for (auto& [key, v] : values)

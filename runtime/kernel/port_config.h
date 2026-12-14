@@ -239,6 +239,9 @@ namespace Port
     // from_preset: written by a preset (the Preset setting itself is left as it is); otherwise a
     // change to one of the settings presets write sets Preset = custom.
     bool SetConfigValue(const char* name, const std::string& value, bool from_preset = false);
+    // Counts the settings changed while the game runs (SetConfigValue), so the renderer can
+    // apply them at its next frame (any thread).
+    uint32_t ConfigGeneration();
     // The presenter's: writes the settings of Auto (detected), Ultra, High, Medium or Low for
     // this GPU. Called by SetConfigValue("Preset", ...).
     void SetPresetApplier(void (*applier)(Config::Preset preset));

@@ -40,7 +40,9 @@
 //                      reaches what the port draws over the game (the achievement list), which
 //                      --press and --replay-input (the title's pads) do not. Mouse:FX:FY@S
 //                      moves the free cursor to fractions FX, FY of the window; Click:FX:FY@S
-//                      also clicks the left button there (pointing in the port's panels)
+//                      also clicks the left button there (pointing in the port's panels);
+//                      Pad:BUTTON@S holds a controller button (A B X Y LB RB Up Down Left Right
+//                      Start Back LS RS) on user 0 for 150 ms, as a real gamepad would
 //   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
 //                      at B (for checking PauseOnFocusLoss / BackgroundFrameRate in scripted runs)
 //   --config-dir DIR   read and write graphics.ini, bindings.ini and audio.ini in DIR instead of
@@ -170,6 +172,7 @@ int main(int argc, char** argv)
         bool click = false;
     };
     std::vector<HostMouse> host_mouse; // --host-key Mouse: / Click:
+    std::vector<std::pair<uint16_t, double>> host_pad; // --host-key Pad:
     std::string frame_log;                                        // --frame-log
     for (int i = 1; i < argc;)
     {
@@ -245,6 +248,25 @@ int main(int argc, char** argv)
                     mouse.fy = colon < sign ? strtof(item.c_str() + colon + 1, nullptr) : 0.0f;
                     mouse.at = strtod(item.c_str() + sign + 1, nullptr);
                     host_mouse.push_back(mouse);
+                    at = comma + 1;
+                    continue;
+                }
+                if (sign != std::string::npos && item.rfind("Pad:", 0) == 0)
+                {
+                    // A controller button on user 0 (XINPUT bits), for the panels' gamepad paths.
+                    static constexpr std::pair<const char*, uint16_t> kPad[] = {
+                        {"Up", 0x0001}, {"Down", 0x0002}, {"Left", 0x0004}, {"Right", 0x0008}, {"Start", 0x0010}, {"Back", 0x0020},
+                        {"LS", 0x0040}, {"RS", 0x0080}, {"LB", 0x0100}, {"RB", 0x0200}, {"A", 0x1000}, {"B", 0x2000},
+                        {"X", 0x4000}, {"Y", 0x8000}};
+                    const std::string name = item.substr(4, sign - 4);
+                    uint16_t bits = 0;
+                    for (const auto& [n, b] : kPad)
+                        if (name == n)
+                            bits = b;
+                    if (bits == 0)
+                        fprintf(stderr, "--host-key: \"%s\" is not Pad:BUTTON@SECONDS\n", item.c_str());
+                    else
+                        host_pad.emplace_back(bits, strtod(item.c_str() + sign + 1, nullptr));
                     at = comma + 1;
                     continue;
                 }
@@ -395,14 +417,29 @@ int main(int argc, char** argv)
     command_processor.SetShowDraw(show_draw);
     command_processor.SetSceneDebugView(scene_view);
     command_processor.SetMaskDebugView(mask_view);
-    // Ray tracing: only when asked for, and only on a device that has it.
+    // Ray tracing: only when asked for, and only on a device that has it. Applied at start and
+    // again between frames whenever a setting changes in PC Settings (the Ray Tracing page), so
+    // turning effects on starts the BLAS / TLAS / trace work and turning them all off returns to
+    // a raster-only frame (CLAUDE.md §2).
     RtScene rt_scene(presenter.GetDevice());
+    bool rt_unavailable_logged = false;
+    auto apply_rt = [&] {
     const bool rt_shadows = Port::Config::Get().rt_shadows, rt_ao = Port::Config::Get().rt_ao;
     // Path tracing turns on the ray-traced GI, with ReSTIR.
     const bool rt_path_tracing = Port::Config::Get().rt_path_tracing;
     const bool rt_reflections = Port::Config::Get().rt_reflections, rt_gi = Port::Config::Get().rt_gi || rt_path_tracing;
     const bool rt_restir = Port::Config::Get().rt_restir || rt_path_tracing;
-    if (rt_view != RtScene::DebugView::Off || rt_shadows || rt_ao || rt_reflections || rt_gi)
+    const bool rt_any = rt_view != RtScene::DebugView::Off || rt_shadows || rt_ao || rt_reflections || rt_gi;
+    if (!rt_any || !rt_scene.Available())
+    {
+        command_processor.SetSceneObserver(nullptr);
+        command_processor.SetRtShadows(false);
+        command_processor.SetRtSoftShadows(false);
+        command_processor.SetRtAo(false);
+        command_processor.SetRtReflections(false);
+        command_processor.SetRtGi(false);
+    }
+    if (rt_any)
     {
         if (rt_scene.Available())
         {
@@ -450,9 +487,34 @@ int main(int argc, char** argv)
                 LOG_RT(INFO, "Ray-traced reflections on (graphics.ini RtReflections)%s",
                        presenter.GetDevice().RasterRayQueries() ? "" : ", but this device has no shader model 6.5: ignored");
         }
-        else
+        else if (!rt_unavailable_logged)
+        {
+            rt_unavailable_logged = true;
             LOG_RT(WARN, "RtShadows / RtAo / RtReflections / RtGi / --rt-view: this device has no ray tracing (DXR 1.1); ignored");
+        }
     }
+    if (!rt_any)
+        LOG_RT(INFO, "Ray tracing: all effects off; raster only");
+    };
+    if (rt_view != RtScene::DebugView::Off || Port::Config::Get().rt_shadows || Port::Config::Get().rt_ao ||
+        Port::Config::Get().rt_reflections || Port::Config::Get().rt_gi || Port::Config::Get().rt_path_tracing)
+        apply_rt();
+    auto rt_state = [] {
+        std::string now;
+        for (const char* key : {"RtShadows", "RtSoftShadows", "RtLightRadius", "RtAo", "RtReflections", "RtGi", "RtRestir",
+                                "RtPathTracing", "RtBounces", "RtNrd", "RtNrc", "RtStaticCache", "RtRayRegeneration", "Upscaler"})
+            now += Port::GetConfigValue(key) + ";";
+        return now;
+    };
+    command_processor.SetSettingsApplier([&, last = rt_state()]() mutable {
+        // Only a change to a ray-tracing setting re-applies them.
+        const std::string now = rt_state();
+        if (now == last)
+            return;
+        last = now;
+        LOG_RT(INFO, "Ray tracing: settings changed in PC Settings, applied from the next frame");
+        apply_rt();
+    });
     command_processor.SetJitter(jitter);
     command_processor.SetObjectMotion(object_motion);
     command_processor.IndexImageShaders();
@@ -515,6 +577,15 @@ int main(int argc, char** argv)
                 key.key.down = false;
                 input.HandleEvent(key);
                 it = host_keys.erase(it);
+            }
+            else
+                ++it;
+        for (auto it = host_pad.begin(); it != host_pad.end();)
+            if (elapsed >= it->second)
+            {
+                LOG_KERNEL(INFO, "--host-key: controller buttons 0x%04X", it->first);
+                input.ScriptPadButtons(it->first);
+                it = host_pad.erase(it);
             }
             else
                 ++it;

@@ -502,6 +502,13 @@ void CommandProcessor::EndFrame(uint64_t swap_index)
     SetFrameGenerationInputs(swap_index, mask_view != nullptr);
     if (!m_jittered)
         m_upscaler_reset = true; // a frame without the 3D scene: the next one starts afresh
+    // Settings changed in PC Settings since the last frame (ray tracing): applied here, between
+    // frames, on this thread.
+    if (m_settings_applier && Port::ConfigGeneration() != m_settings_generation)
+    {
+        m_settings_generation = Port::ConfigGeneration();
+        m_settings_applier();
+    }
     UpdateUpscaler();
     UpdateDynamicResolution();
     if (m_jittered && !m_logged_jitter)

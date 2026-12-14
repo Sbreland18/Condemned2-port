@@ -455,3 +455,108 @@ at the same RHI call sites.
 - **Ultra in the level** (`build\p55\ultra`, `walk2.txt`): 153.9 fps, 1% low 115.8, GPU 2.53 ms.
 - No preset turns on `RtNrc`, `RtSer` or `OpacityMicromaps`, which follows what milestones 8
   and 9 measured.
+
+## Milestone 11: In-game controls (PC Settings: Ray Tracing page, Preset row)
+
+**What it does.** This was the owner's request: every Phase 5 feature a player would set is now in
+the game, in PC Settings.
+- **Graphics page, top row: Preset** (Auto / Ultra / High / Medium / Low / Steam Deck / Custom).
+  Picking one writes its settings. Changing any of them by hand makes it Custom (port_config's
+  `kPresetSettings`, as with graphics.ini).
+- **A new Ray Tracing page** after Graphics, in the same row style, with help text, mouse pointing
+  and the controller:
+
+  | Section | Rows (graphics.ini key) | Applies |
+  |---|---|---|
+  | — | Rendering tier (`RenderTier`) | next start |
+  | Ray-traced lighting | Shadows (`RtShadows`), Soft shadows (`RtSoftShadows`), Ambient occlusion (`RtAo`), Reflections (`RtReflections`), Global illumination (`RtGi`), ReSTIR (`RtRestir`), Path tracing (`RtPathTracing`), Bounces 1–8 (`RtBounces`) | live |
+  | Denoising | NVIDIA NRD (`RtNrd`), DLSS Ray Reconstruction (`RtRayReconstruction`), FSR Ray Regeneration (`RtRayRegeneration`) | live |
+  | DXR 1.2 | Shader Execution Reordering (`RtSer`), Opacity micromaps (`OpacityMicromaps`) | next start |
+  | Neural | Neural Radiance Cache (`RtNrc`) live; Neural textures (`NeuralTextures`), as BC7 (`NeuralTexturesBc7`), DLSS 5 (`Dlss5`) next start; DLSS 5 slot (read-only: no files / files present / loaded) | |
+  | Mods | Material overrides (`MaterialOverrides`), DirectStorage (`DirectStorage`) | next start |
+
+- **Greyed rows.** A row the GPU or backend can't run is shown greyed, tagged UNAVAILABLE, and the
+  foot says why; it can't be changed:
+  - no DXR 1.1 / Vulkan ray queries: every ray-tracing row;
+  - SER, opacity micromaps: no DXR 1.2, or Vulkan;
+  - NRC: not an NVIDIA GPU, or Vulkan;
+  - neural textures, DirectStorage: Vulkan;
+  - DLSS Ray Reconstruction: no DLSS RR; FSR Ray Regeneration: not AMD, or Vulkan;
+  - DLSS 5: not an RTX 50, or Vulkan.
+
+  A child of an off parent is greyed with its reason the same way: Soft shadows (Shadows off), ReSTIR
+  (GI off; always on with path tracing), Bounces and NRC (path tracing off), NRD (nothing to denoise),
+  RR (Upscaler not DLSS, or no GI / path tracing), Ray Regeneration (Upscaler not FSR), neural
+  textures as BC7 (neural textures off).
+- Everything stays **off by default**; graphics.ini is still written whole.
+
+**How.**
+- `runtime/kernel/pc_settings.cpp`: the rows; `Unavailable()` gives the reason. The renderer passes the
+  device's reasons in once it has a device (`PcSettings::SetCapsReason`, `runtime/gpu/presenter.cpp`,
+  from `Rhi::RenderCaps`). Greyed rows are drawn by `achievement_popup.cpp`.
+- **Live apply.** `Port::ConfigGeneration()` counts setting changes. At the end of each frame, on the GPU
+  thread, the command processor calls the applier given by `condemned2_main.cpp`
+  (`CommandProcessor::SetSettingsApplier`). That applier re-runs the start-up ray-tracing set-up
+  (`apply_rt`) when a ray-tracing key or the upscaler changed. Turning effects on attaches the RT scene
+  (BLAS / TLAS / trace work from the next frame). Turning them all off detaches it ("Ray tracing: all
+  effects off; raster only"), and no RT work runs after that.
+- **Vulkan fix found by this test.** Turning path tracing on with DLSS switches DLSS to Ray Reconstruction
+  mid-game. The Vulkan upscaler was freed while the frame being recorded still used it, and the device was
+  lost. D3D12's wrapper already waited for the GPU. Vulkan now frees a replaced upscaler only after that
+  frame is submitted and the GPU is idle (`RetireUpscaler`).
+- **Test input.** `--host-key Pad:BUTTON@S` holds a controller button on user 0 for 150 ms. The panels'
+  controller paths can now be scripted, as `Mouse:` / `Click:` script the mouse.
+
+**Verified** (RTX 5090, 1728x720 window, scratch folders `build\p80\*`, replay into Rock Bottom, then
+Start > Options > PC Settings):
+- D3D12, keyboard (`kb`, `kb2`):
+  - E, E to Ray Tracing, then Shadows on: "Ray tracing: settings changed in PC Settings, applied from the
+    next frame", "Ray tracing: frame 35793, BLAS of 43197 triangles from 171 draws, TLAS of 1
+    instance", "Ray-traced shadows: 1 light passes traced".
+  - Path tracing on: "Path tracing on: 3 bounces", and the upscaler becomes "NVIDIA DLSS Ray
+    Reconstruction 310.9.16".
+  - NRC on: "NRC v0.16 … Network is successfully initialized".
+  - Path tracing, then Shadows off: "Ray tracing: all effects off; raster only". After that, no RT
+    lines in the remaining 19 s of the log.
+- Vulkan, controller and mouse (`vk3`):
+  - RB, RB, Down, A: Shadows on, with a BLAS of 50849 triangles.
+  - A click on the right third of Path tracing turned it on; RR then ran with "ReSTIR GI: query 1 … 3
+    lights" and ReSTIR GI was still running 47 s later. Before the fix, `vk` lost the device there.
+  - Down ×7, A on NRC: the row is greyed: "Unavailable: Needs an NVIDIA GPU on DirectX 12." It did not
+    change.
+- Preset row, D3D12 (`pre`, empty graphics.ini): Right, Right on Graphics' first row gave "Preset =
+  auto", then "Preset = ultra"; the upscaler became DLSS Ray Reconstruction (Quality) and graphics.ini
+  got Ultra's keys. Then Shadows off on the Ray Tracing page: "Settings preset: RtShadows changed by
+  hand, the preset is now custom", and the file reads `Preset = custom`.
+- Cross-checks: Vulkan with path tracing from the start, with and without RR and with shadows (`vkpt`,
+  `vkrr`, `vksp`), and live path tracing without RR (`vk2`): no device loss.
+- Captures (local only): `build\p80\kb2\cap\s-250.5.png` (the page), `s-264.png` (all on);
+  `build\p80\vk3\cap\s-262.png` (Vulkan, greyed rows).
+
+### In-game controls: every Phase 5 feature
+
+| Feature (phase 5 wrap-up) | graphics.ini key | In the game |
+|---|---|---|
+| Light capture, `--rt-view` views | (command line) | none: debugging views, not player settings |
+| Photo Mode | `PhotoMode` | Effects page. FOV, depth of field and the HUD are controls inside Photo Mode, not settings |
+| Geometry static cache | `RtStaticCache` | ini only: a performance / debugging switch, on by default |
+| Hybrid RT | `RtShadows`, `RtSoftShadows`, `RtAo`, `RtReflections`, `RtGi` | Ray Tracing page |
+| Soft shadow light size | `RtLightRadius` | ini only: tuning (0.5–64 units) |
+| ReSTIR GI, path tracing | `RtRestir`, `RtPathTracing`, `RtBounces` | Ray Tracing page |
+| Denoisers | `RtNrd`, `RtRayReconstruction`, `RtRayRegeneration` | Ray Tracing page, Denoising |
+| DXR 1.2 | `RtSer`, `OpacityMicromaps` | Ray Tracing page, DXR 1.2 (next start) |
+| NRC | `RtNrc` | Ray Tracing page, Neural. `RtNrcRadiance` and `RtNrcFeatureSize` stay ini only: tuning |
+| SM 6.10 LinAlg self-test | none | automatic at start; the result is in the log |
+| NTC, BC7 re-encode | `NeuralTextures`, `NeuralTexturesBc7` | Ray Tracing page, Neural (next start) |
+| DLSS 5 own-files slot | `Dlss5` | Ray Tracing page: the switch, and a read-only "DLSS 5 slot" row |
+| DLSS FG UI alpha | none | automatic with DLSS frame generation; there is no switch |
+| Capability tiers, presets | `RenderTier`, `Preset` | Rendering tier on Ray Tracing (next start); Preset at the top of Graphics |
+| PIX / debug markers | none | developer only |
+| Material overrides, DirectStorage | `MaterialOverrides`, `DirectStorage` | Ray Tracing page, Mods (next start) |
+| Element masks, Agility SDK | `MaskBuffers`, `AgilitySdk` | ini only: developer switches |
+
+**Limits.**
+- The controller path was scripted (`Pad:`); a real pad is for the owner to try.
+- Rendering tier, SER, opacity micromaps, neural textures, DLSS 5 and the mod packs apply at the next
+  start; the rows say so.
+- FSR Ray Regeneration and the AMD-only greying are untested here (no AMD GPU).

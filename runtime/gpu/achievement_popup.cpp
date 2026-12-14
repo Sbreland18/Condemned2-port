@@ -568,11 +568,14 @@ void PcSettingsPanel::Build(uint64_t now_ns)
             dl->AddRectFilled(r0, r1, Rgb(kBlood, 0.14f));
             dl->AddRectFilled(r0, ImVec2(r0.x + 4.0f * scale, r1.y), Rgb(kBlood, 1));
         }
-        dl->AddText(display, label_size, ImVec2(r0.x + 16.0f * scale, ty), Rgb(selected ? 0xFFFFFF : 0xCCCCCC, 1), r.label.c_str());
-        if (r.restart)
+        const bool greyed = !r.reason.empty(); // the GPU or a parent setting rules it out (the footer says why)
+        dl->AddText(display, label_size, ImVec2(r0.x + 16.0f * scale, ty),
+                    greyed ? Rgb(0x888888, 0.7f) : Rgb(selected ? 0xFFFFFF : 0xCCCCCC, 1), r.label.c_str());
+        if (r.restart || greyed)
         {
             const float lx = r0.x + 16.0f * scale + display->CalcTextSizeA(label_size, FLT_MAX, 0, r.label.c_str()).x + 10.0f * scale;
-            dl->AddText(mono, 12.0f * scale, ImVec2(lx, ty + 6.0f * scale), Rgb(kAsh, 0.8f), "NEXT START");
+            dl->AddText(mono, 12.0f * scale, ImVec2(lx, ty + 6.0f * scale), greyed ? Rgb(kBlood, 0.8f) : Rgb(kAsh, 0.8f),
+                        greyed ? "UNAVAILABLE" : "NEXT START");
         }
         if (r.binding)
         {
@@ -603,7 +606,8 @@ void PcSettingsPanel::Build(uint64_t now_ns)
             hits.push_back({value_x, r0.y, value_x + value_w / 3.0f, r1.y, Port::MenuPointer::Kind::Decrease, i, 0});
             hits.push_back({value_x + value_w * 2.0f / 3.0f, r0.y, value_x + value_w, r1.y, Port::MenuPointer::Kind::Increase, i, 0});
         }
-        dl->AddText(display, value_size, ImVec2(cx - vs.x * 0.5f, ty), Rgb(selected ? kPaper : 0xCCCCCC, 1), r.value.c_str());
+        dl->AddText(display, value_size, ImVec2(cx - vs.x * 0.5f, ty),
+                    greyed ? Rgb(0x888888, 0.7f) : Rgb(selected ? kPaper : 0xCCCCCC, 1), r.value.c_str());
         if (selected && r.can_change)
         {
             const float ay = r0.y + (r1.y - r0.y) * 0.5f, a = 7.0f * scale;

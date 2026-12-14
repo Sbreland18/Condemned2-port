@@ -2,7 +2,8 @@
 // The PC Settings page (Phase 4 milestone 8): the port's own settings, opened from the game's
 // Options menu (patches/pc_settings_menu.cpp, graphics.ini PcSettingsInOptions) and drawn by the
 // overlay (runtime/gpu/achievement_popup.h, PcSettingsPanel) in the style of the game's menus.
-// Six pages: Display, Graphics, Effects, Audio, Controls (mouse, gamepad and every key binding)
+// Seven pages: Display, Graphics (with the preset), Ray Tracing (ray tracing, denoisers, DXR 1.2,
+// neural rendering, mod packs), Effects, Audio, Controls (mouse, gamepad and every key binding)
 // and Achievements. A change is saved at once to graphics.ini (Port::SetConfigValue),
 // bindings.ini or audio.ini (Port::SetOwnedSetting); rows the game reads only at start say so.
 // While the page is open the world stands still (Kernel::SetClocksStopped) and the title sees
@@ -13,6 +14,7 @@
 // row), which only sets a flag the main thread takes.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -56,7 +58,8 @@ namespace Port::PcSettings
         bool header = false;              // a section title, not selectable
         bool binding = false;
         bool restart = false;             // the game reads it at start
-        bool can_change = true;           // more than one value to choose
+        bool can_change = true;           // more than one value to choose, and available
+        std::string reason;               // why it cannot be changed now (greyed out), "" if it can
     };
     struct View
     {
@@ -71,4 +74,7 @@ namespace Port::PcSettings
     };
     // GPU thread.
     View Snapshot();
+    // The renderer, once its device is made: why a graphics.ini setting cannot be used on this
+    // GPU or backend ("" if it can). Such rows are shown greyed out with the reason.
+    void SetCapsReason(std::function<std::string(const char* key)> reason);
 }

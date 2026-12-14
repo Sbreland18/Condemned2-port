@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -28,6 +29,7 @@ namespace
         Owned,    // bindings.ini or audio.ini (Port::SetOwnedSetting)
         Binding,  // bindings.ini, a control's inputs
         Header,
+        Info,     // read-only: what the port found (InfoValue)
     };
 
     struct RowDef
@@ -106,6 +108,11 @@ namespace
                          }});
             p.push_back({"Graphics",
                          {
+                             {"Preset", "Preset", Store::Graphics,
+                              {{"Auto", "auto"}, {"Ultra", "ultra"}, {"High", "high"}, {"Medium", "medium"}, {"Low", "low"},
+                               {"Steam Deck", "steam_deck"}, {"Custom", "custom"}},
+                              "Sets the upscaler, dynamic resolution and ray tracing for this GPU (Auto: chosen at every start). "
+                              "Changing one of those settings makes it Custom."},
                              {"Graphics API", "Backend", Store::Graphics, {{"DirectX 12", "d3d12"}, {"Vulkan", "vulkan"}},
                               "The renderer.", true},
                              {"Upscaler", "Upscaler", Store::Graphics,
@@ -126,6 +133,55 @@ namespace
                                {"NVIDIA DLSS 3x", "dlss_3x"}, {"NVIDIA DLSS 4x", "dlss_4x"}, {"NVIDIA DLSS 6x", "dlss_6x"}},
                               "Frames shown per frame rendered (DirectX 12). DLSS needs a GeForce RTX 40 or later; above 2x, an "
                               "RTX 50."},
+                         }});
+            p.push_back({"Ray Tracing",
+                         {
+                             {"Rendering tier", "RenderTier", Store::Graphics,
+                              {{"Automatic", "auto"}, {"Full", "full"}, {"Ray traced", "ray_traced"}, {"Raster", "raster"}},
+                              "The most this GPU is asked to do. Automatic: from what it reports. Raster: no ray tracing.", true},
+                             {"Ray-traced lighting", "", Store::Header, {}, ""},
+                             {"Shadows", "RtShadows", Store::Graphics, kOnOff,
+                              "Shadows traced from the game's lights, in place of none."},
+                             {"Soft shadows", "RtSoftShadows", Store::Graphics, kOnOff,
+                              "Shadows that soften with distance from what casts them, denoised by NRD SIGMA."},
+                             {"Ambient occlusion", "RtAo", Store::Graphics, kOnOff, "Darkens creases and corners where light reaches less."},
+                             {"Reflections", "RtReflections", Store::Graphics, kOnOff, "Traced reflections on shiny surfaces."},
+                             {"Global illumination", "RtGi", Store::Graphics, kOnOff, "Light that bounces off walls and floors."},
+                             {"ReSTIR", "RtRestir", Store::Graphics, kOnOff,
+                              "Reuses good light paths between pixels and frames: cleaner global illumination for the same cost."},
+                             {"Path tracing", "RtPathTracing", Store::Graphics, kOnOff,
+                              "Traces full light paths for the bounced light (with ReSTIR). The most demanding setting."},
+                             {"Bounces", "RtBounces", Store::Graphics, Range(1, 8, 1),
+                              "How many times a path-traced ray bounces. More: brighter, slower."},
+                             {"Denoising", "", Store::Header, {}, ""},
+                             {"NVIDIA NRD", "RtNrd", Store::Graphics, kOnOff,
+                              "Removes the noise of traced global illumination and soft shadows."},
+                             {"DLSS Ray Reconstruction", "RtRayReconstruction", Store::Graphics, kOnOff,
+                              "DLSS denoises and upscales the traced lighting in one pass, in NRD's place."},
+                             {"FSR Ray Regeneration", "RtRayRegeneration", Store::Graphics, kOnOff,
+                              "AMD's denoiser for the traced lighting, in NRD's place."},
+                             {"DXR 1.2", "", Store::Header, {}, ""},
+                             {"Shader Execution Reordering", "RtSer", Store::Graphics, kOnOff,
+                              "Sorts rays by what they hit before shading them. Measured in Rock Bottom on an RTX 5090: 0.3 ms slower, so it is off by default.", true},
+                             {"Opacity micromaps", "OpacityMicromaps", Store::Graphics, kOnOff,
+                              "Faster rays through alpha-tested surfaces (fences, foliage).", true},
+                             {"Neural", "", Store::Header, {}, ""},
+                             {"Neural Radiance Cache", "RtNrc", Store::Graphics, kOnOff,
+                              "A small neural network, trained as you play, ends path-traced rays early with the light it learnt."},
+                             {"Neural textures", "NeuralTextures", Store::Graphics, kOnOff,
+                              "Loads .ntc texture packs from the mods folder, decoded on the GPU.", true},
+                             {"Neural textures as BC7", "NeuralTexturesBc7", Store::Graphics, kOnOff,
+                              "Re-encodes decoded neural textures to BC7: a quarter of the video memory.", true},
+                             {"DLSS 5 slot", "Dlss5Slot", Store::Info, {},
+                              "What the launcher's DLSS 5 slot holds: no files, your files, or files Streamline loaded."},
+                             {"DLSS 5", "Dlss5", Store::Graphics, kOnOff,
+                              "Your own DLSS 5 files in the launcher's DLSS 5 slot. Nothing is wired until NVIDIA publishes its interface.",
+                              true},
+                             {"Mods", "", Store::Header, {}, ""},
+                             {"Material overrides", "MaterialOverrides", Store::Graphics, kOnOff,
+                              "Roughness, metal and glow from material packs in the mods folder, for the traced lighting.", true},
+                             {"DirectStorage", "DirectStorage", Store::Graphics, kOnOff,
+                              "Streams mod texture packs through DirectStorage.", true},
                          }});
             p.push_back({"Effects",
                          {
@@ -229,6 +285,52 @@ namespace
     }
 
     std::mutex g_mutex; // everything below
+    std::function<std::string(const char*)> g_caps_reason; // SetCapsReason
+
+    bool On(const char* key)
+    {
+        return _stricmp(Port::GetConfigValue(key).c_str(), "on") == 0;
+    }
+
+    // Why a row cannot be changed now ("" if it can): what the GPU or backend lacks (from the
+    // renderer, SetCapsReason), or a parent setting that is off.
+    std::string Unavailable(const RowDef& row)
+    {
+        if (row.store != Store::Graphics)
+            return "";
+        if (g_caps_reason)
+        {
+            std::string why = g_caps_reason(row.key);
+            if (!why.empty())
+                return why;
+        }
+        const std::string k = row.key;
+        const bool gi = On("RtGi"), pt = On("RtPathTracing");
+        const std::string upscaler = Port::GetConfigValue("Upscaler");
+        if (k == "RtSoftShadows" && !On("RtShadows"))
+            return "Needs Shadows on.";
+        if (k == "RtRestir" && pt)
+            return "Always on with path tracing.";
+        if (k == "RtRestir" && !gi)
+            return "Needs Global illumination (or Path tracing) on.";
+        if (k == "RtBounces" && !pt)
+            return "Needs Path tracing on.";
+        if (k == "RtNrc" && !pt)
+            return "Needs Path tracing on: the cache serves path-traced rays.";
+        if (k == "RtNrd" && !gi && !pt && !(On("RtShadows") && On("RtSoftShadows")))
+            return "Needs Global illumination, Path tracing or Soft shadows on.";
+        if (k == "RtRayReconstruction" && _stricmp(upscaler.c_str(), "dlss") != 0)
+            return "Needs Upscaler: NVIDIA DLSS (Graphics page).";
+        if (k == "RtRayReconstruction" && !gi && !pt)
+            return "Needs Global illumination or Path tracing on.";
+        if (k == "RtRayRegeneration" && _stricmp(upscaler.c_str(), "fsr") != 0)
+            return "Needs Upscaler: AMD FSR (Graphics page).";
+        if (k == "RtRayRegeneration" && !gi && !pt)
+            return "Needs Global illumination or Path tracing on.";
+        if (k == "NeuralTexturesBc7" && !On("NeuralTextures"))
+            return "Needs Neural textures on.";
+        return "";
+    }
     std::atomic<bool> g_open{false};
     std::atomic<bool> g_open_request{false};
     std::atomic<bool> g_capturing{false};
@@ -254,8 +356,20 @@ namespace
         return -1;
     }
 
+    std::string InfoValue(const RowDef& row)
+    {
+        if (_stricmp(row.key, "Dlss5Slot") == 0)
+        {
+            const std::string status = Port::Dlss5Status();
+            return status == "loaded" ? "Loaded" : status == "files" ? "Files present" : status.empty() ? "Not checked" : "No files";
+        }
+        return "";
+    }
+
     std::string Value(const RowDef& row)
     {
+        if (row.store == Store::Info)
+            return InfoValue(row);
         return row.store == Store::Graphics ? Port::GetConfigValue(row.key) : Port::GetOwnedSetting(row.key);
     }
 
@@ -315,6 +429,11 @@ namespace
     {
         if (row.choices.size() < 2)
             return;
+        if (const std::string why = Unavailable(row); !why.empty())
+        {
+            g_status = std::string(row.label) + ": " + why;
+            return;
+        }
         const int n = int(row.choices.size());
         const int at = ChoiceIndex(row, Value(row));
         const int next = at < 0 ? 0 : ((at + step) % n + n) % n;
@@ -327,7 +446,7 @@ namespace
                               _stricmp(row.key, "MuteOnFocusLoss") == 0)
                                ? "audio.ini"
                                : "bindings.ini";
-        g_status = ok ? std::string(row.label) + ": " + c.text + ", saved to " + file + (row.restart ? " (applies at the next start)" : "")
+        g_status = ok ? std::string(row.label) + ": " + c.text + ", saved to " + file + (row.restart ? " (applies after restart)" : "")
                       : std::string(row.label) + ": " + c.text + " was not accepted";
         LOG_PATCH(INFO, "PC Settings: %s = %s (%s)", row.key, c.value, ok ? "saved" : "refused");
     }
@@ -335,6 +454,12 @@ namespace
 
 namespace Port::PcSettings
 {
+    void SetCapsReason(std::function<std::string(const char* key)> reason)
+    {
+        std::lock_guard lock(g_mutex);
+        g_caps_reason = std::move(reason);
+    }
+
     void RequestOpen()
     {
         g_open_request = true;
@@ -529,12 +654,20 @@ namespace Port::PcSettings
                 const std::string value = Value(row);
                 const int at = ChoiceIndex(row, value);
                 r.value = at >= 0 ? row.choices[size_t(at)].text : value;
-                r.can_change = row.choices.size() > 1;
+                r.reason = Unavailable(row);
+                r.can_change = row.choices.size() > 1 && r.reason.empty();
             }
             v.rows.push_back(std::move(r));
         }
         if (g_row >= 0 && g_row < RowCount(g_page))
-            v.help = Row(g_page, g_row).help;
+        {
+            const RowDef& row = Row(g_page, g_row);
+            v.help = row.help;
+            if (row.restart)
+                v.help += " Applies after restart.";
+            if (const std::string why = Unavailable(row); !why.empty())
+                v.help = "Unavailable: " + why + " " + v.help;
+        }
         return v;
     }
 }

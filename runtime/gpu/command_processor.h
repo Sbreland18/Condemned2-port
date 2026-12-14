@@ -109,6 +109,12 @@ public:
     void SetSceneObserver(SceneObserver* observer) { m_observer = observer; }
     // Ray-traced shadows in place of the game's stencil shadow volumes (needs an observer;
     // Config::rt_shadows, docs/phase5-rt.md "Milestone 3").
+    // Called between frames on this thread when a setting changed (Port::ConfigGeneration).
+    void SetSettingsApplier(std::function<void()> applier)
+    {
+        m_settings_generation = Port::ConfigGeneration();
+        m_settings_applier = std::move(applier);
+    }
     void SetRtShadows(bool on) { m_rt_shadows = on; }
     // Soft ray-traced shadows (graphics.ini RtSoftShadows): the frame before a light's draws
     // and after them are blended by how much of the light each pixel sees.
@@ -553,6 +559,8 @@ private:
     std::unique_ptr<Rhi::Pipeline> m_ao_apply;
     bool m_ao_apply_failed = false;
     bool m_rt_shadows = false;
+    std::function<void()> m_settings_applier; // SetSettingsApplier
+    uint32_t m_settings_generation = 0;
     struct ShadowGroup
     {
         bool active = false, decided = false, traced = false;

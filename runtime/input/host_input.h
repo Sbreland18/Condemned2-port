@@ -42,6 +42,9 @@ public:
     void HandleEvent(const SDL_Event& event);
     // Read the devices, publish the users' pads and queue keystrokes. Call after each event pump.
     void Update();
+    // Scripted checks (--host-key Pad:NAME@S): a controller's buttons (XINPUT bits) held on
+    // user 0 for 150 ms, as a real gamepad would hold them. Main thread.
+    void ScriptPadButtons(uint16_t buttons);
 
     bool GetPad(uint32_t user, Kernel::PadState& out) override;
     bool PopKeystroke(uint32_t user, Kernel::Keystroke& out) override;
@@ -53,6 +56,8 @@ public:
 
 private:
     static constexpr uint32_t kUsers = 4;
+    uint16_t m_script_buttons = 0;     // ScriptPadButtons
+    uint64_t m_script_until_ns = 0;
 
     struct Held // per user and virtual key: when it went down, when it last repeated
     {

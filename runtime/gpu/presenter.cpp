@@ -2,6 +2,7 @@
 
 #include "graphics_preset.h"
 #include "log.h"
+#include "pc_settings.h"
 #include "port_config.h"
 
 #include <SDL3/SDL.h>
@@ -205,6 +206,34 @@ bool Presenter::Init(uint32_t width, uint32_t height, int gpu_validation, bool s
         // Graphics presets (graphics_preset.h): Auto is detected at every start while it is
         // selected; picking a preset in the menu goes through the same applier.
         Port::SetDlss5Status(caps.dlss5_feature ? "loaded" : caps.dlss5_files ? "files" : "no files");
+        // PC Settings' Ray Tracing page: rows this GPU or backend cannot use are greyed out
+        // with the reason (pc_settings.h SetCapsReason).
+        Port::PcSettings::SetCapsReason([caps](const char* key) -> std::string {
+            const std::string k = key;
+            const bool vulkan = caps.api == "Vulkan";
+            const bool rt_key = k.rfind("Rt", 0) == 0 || k == "OpacityMicromaps";
+            if (rt_key && !caps.ray_tracing)
+                return vulkan ? "This GPU or driver has no Vulkan ray queries." : "This GPU or driver has no ray tracing (DXR 1.1).";
+            if ((k == "RtSer" || k == "OpacityMicromaps") && vulkan)
+                return "DirectX 12 only (DXR 1.2).";
+            if (k == "RtSer" && !caps.ser)
+                return "Needs DXR 1.2 Shader Execution Reordering (GPU or driver).";
+            if (k == "OpacityMicromaps" && !caps.omm)
+                return "Needs DXR 1.2 opacity micromaps (GPU or driver).";
+            if (k == "RtNrc" && (vulkan || caps.vendor != Rhi::GpuVendor::Nvidia))
+                return "Needs an NVIDIA GPU on DirectX 12.";
+            if ((k == "NeuralTextures" || k == "NeuralTexturesBc7") && vulkan)
+                return "DirectX 12 only.";
+            if (k == "RtRayReconstruction" && !caps.dlss_rr)
+                return "Needs DLSS Ray Reconstruction (a GeForce RTX GPU with the DLSS module).";
+            if (k == "RtRayRegeneration" && (vulkan || caps.vendor != Rhi::GpuVendor::Amd))
+                return "Needs an AMD Radeon RX 9000 or later on DirectX 12.";
+            if (k == "Dlss5" && (vulkan || !caps.Rtx50()))
+                return "Needs a GeForce RTX 50 GPU on DirectX 12.";
+            if (k == "DirectStorage" && vulkan)
+                return "DirectX 12 only.";
+            return "";
+        });
         Port::SetPresetApplier([](Port::Config::Preset p) { GraphicsPreset::ApplyPreset(int(p)); });
         if (Port::Config::Get().preset == Port::Config::Preset::Auto)
             GraphicsPreset::ApplyPreset(int(Port::Config::Preset::Auto));

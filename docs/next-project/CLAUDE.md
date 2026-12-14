@@ -131,7 +131,8 @@ unless the owner says otherwise for this game.
 | 13 | **"When you are done with phase 6, proceed onto the next phase without any acknowledgement from me"** | 6 → 7 | Ask the owner at project start whether phases may chain without a go-ahead; record the answer in memory |
 | 14 | **First release v0.1.0** after Phase 7: the tag is pushed by Claude; the GitHub Release, uploads, hosting and signing are the owner's | 7 | §11 "Release" |
 | 15 | **Add to Steam** tested by the owner on the real Steam install (Steam closed, `shortcuts.vdf` backed up). It worked | 7 | §11 |
-| 16 | **Every feature reachable from the in-game PC Settings**, including ray tracing, path tracing and neural rendering. The owner found that Phase 5 features were ini-only | 5 | A **Ray Tracing** page after Graphics, plus a **Preset** row at the top of Graphics. Rows the GPU / backend can't run, and children of an off parent, are greyed out with a reason. Rows apply live, or say "Applies after restart". RT stays off by default |
+| 16 | **Every feature reachable from the in-game PC Settings**, including ray tracing, path tracing and neural rendering. The owner found that Phase 5 features were ini-only | 5 | A **Ray Tracing** page after Graphics, plus a **Preset** row at the top of Graphics. Rows the GPU / backend can't run, and children of an off parent, are greyed out with a reason. Rows apply live, or say "Applies after restart". RT stays off by default. Then **everything added in Phase 5** was reviewed for an in-game control; the table (feature → key → menu place, or why it stays ini-only) is in `docs/phase5-rt.md` "In-game controls". Build the page in Phase 5 next time, not after |
+| 17 | **"I would like photo mode to be an option available in the games pause menu to initiate"** | 4–5 | Asked after Phase 7. In Condemned 2 the pause menu had no spare row (the PC-only Exit row already carries Achievements), so a second added row needs the pause movie to grow: a new text field and frame, plus every pause mode's Up / Down / A code. See `docs/open-items.md` for how it ended. Next time, plan both rows (Achievements, Photo Mode) together when the pause menu is first edited |
 
 Decision-card answers from Condemned 2, as precedents to offer again as defaults:
 - a new **private** repo per game;
@@ -416,6 +417,11 @@ Reuse `/runtime/rt/` wholesale. Re-derive **how this engine lights a frame**.
     (its RPATH misses `lib/x64`). NRD needs **CMake ≥ 3.30**; leave it out with a message on older CMake;
   - remove dead names that `-Wall -Wextra` finds on Linux; mark members that only some builds use as
     `[[maybe_unused]]`.
+* **Run the Linux host-only build in the cloud container at every phase** (from Phase 0), with build folders
+  outside the repo. Report the distro, clang and cmake versions, the CMake STATUS lines and a
+  `-Wall -Wextra` list of first-party warnings.
+* **Never fake stamps:** a `git archive` is not byte-identical to GitHub's zip, so a tree placed that way is
+  recorded as such, never given the zip's SHA-256.
 * **Present-wait pacing** (`VK_KHR_present_id` / `present_wait`).
 * **Steam Deck preset:** chosen automatically on the Deck APU (`AMD Custom GPU 0405/0932`) or with
   `SteamDeck=1`. Vulkan, borderless, 16:10 Vert+, VSync, 60 fps cap, RT off. **Off Windows: native
@@ -465,8 +471,9 @@ Reuse `/launcher/` (Rust + Slint), already retargeted in Phase 0 (§4).
   2. Copy the `.exe` to `launcher/dist/vX.Y.Z/`.
   3. Write `SHA256SUMS` in `sha256sum -c` format.
   4. Push an annotated tag `vX.Y.Z`.
-  5. The coordinator builds the AppImage in the Linux container from the tag (appimagetool pinned). Add its
-     line to `SHA256SUMS`.
+  5. The coordinator builds the AppImage in the Linux container from the **same tagged commit** as the
+     `.exe`, with appimagetool **1.9.1 from its numbered release** (not "continuous"), and smoke-tests it
+     under Xvfb. One `SHA256SUMS` lists both files.
 
   The **owner** publishes the GitHub Release, uploads, hosts the page and signs.
   - AppImage run-time requirement: `libxkbcommon-x11` (Debian/Ubuntu `libxkbcommon-x11-0`).
@@ -517,9 +524,16 @@ Reuse `/launcher/` (Rust + Slint), already retargeted in Phase 0 (§4).
 * With Streamline loaded, FSR / XeSS FG need the native queue (`slGetNativeInterface`).
 * A white haze with native-resolution upscalers was a denoiser / RR input bug, not the upscaler.
 * NRC must not query a pixel more than once a frame across overlapping tiles.
+* Settings that change mid-game: apply them between frames on the GPU thread, and on Vulkan free a replaced
+  upscaler only after the frame that used it is submitted and the GPU is idle. Freeing DLSS mid-frame (the
+  switch to Ray Reconstruction) lost the Vulkan device; D3D12 already waited.
+* Test every PC Settings row on both backends with a scripted controller (`--host-key Pad:BUTTON@S`), the
+  mouse (`Click:FX:FY@S`) and the keyboard.
 
 ### 13.4 Process
 * **Scripted input runs need someone away from the PC.** Repeat any result that depends on scripted input.
+  Hand control back to the real pad within 1 s of a script ending, and start no scripted windows while
+  the owner is playing.
   When a check needs a real fight or feel, ask the owner for a short session (§3 #11).
 * Arrow keys sent with `keybd_event` without `KEYEVENTF_EXTENDEDKEY` arrive as keypad keys.
 * The level is reached only after about 160 s of scripted menu input: set timeouts accordingly.
