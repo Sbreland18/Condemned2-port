@@ -367,6 +367,9 @@ PPC_FUNC(sub_822F2F40)
 PPC_FUNC(sub_822F3AB0)
 {
     const uint32_t args = ctx.r5.u32;
+    // The menus' mouse routine reports a menu with a marker (patches/menu_mouse.cpp).
+    if (ctx.r6.u32 >= 1 && args != 0 && PPC_LOAD_U32(args) == 4 && MenuPatches::MenuMouseMarker(PPC_LOAD_U32(args + 8), base))
+        return;
     if (ctx.r6.u32 >= 1 && args != 0 && g_photo_done.load() == std::size(kPhotoPieces) && PPC_LOAD_U32(args) == 4)
     {
         const uint32_t text = PPC_LOAD_U32(args + 8);

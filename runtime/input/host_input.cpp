@@ -1,5 +1,6 @@
 #include "host_input.h"
 #include "log.h"
+#include "menu_mouse.h"
 #include "menu_pointer.h"
 #include "pc_settings.h"
 #include "port_config.h"
@@ -148,6 +149,7 @@ bool HostInput::Init(SDL_Window* window, const std::string& bindings_path)
     m_window = window;
     m_bindings_path = bindings_path;
     m_bindings = LoadBindings(bindings_path);
+    Port::MenuMouse::SetEnabled(m_bindings.menu_mouse);
     m_owned = m_bindings;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
     {
@@ -172,6 +174,32 @@ void HostInput::SetMouseCaptured(bool captured)
     m_mouse_dx = m_mouse_dy = m_mouse_vx = m_mouse_vy = 0;
     std::lock_guard lock(m_mutex);
     m_look_dx = m_look_dy = 0;
+}
+
+bool HostInput::MenuMouseLive() const
+{
+    return m_bindings.menu_mouse && Port::MenuMouse::MenuUp() && !Port::Photo::Active() && !Port::PcSettings::IsOpen() &&
+           !Port::AchievementList::IsOpen() && !Kernel::DirectLookLive();
+}
+
+// The cursor at window point (x, y) for the game's menus: in the back buffer's pixels, which
+// the presenter fits into the window with its aspect kept and centred.
+void HostInput::MenuMouseAt(float x, float y)
+{
+    int w = 0, h = 0;
+    if (m_window == nullptr || !SDL_GetWindowSize(m_window, &w, &h) || w <= 0 || h <= 0)
+        return;
+    const Port::Config& config = Port::Config::Get();
+    const float rw = float(config.render_width), rh = float(config.render_height);
+    const float s = std::min(float(w) / rw, float(h) / rh);
+    const float bx = (x - (float(w) - rw * s) * 0.5f) / s, by = (y - (float(h) - rh * s) * 0.5f) / s;
+    Port::MenuMouse::Move(int32_t(std::lround(bx)), int32_t(std::lround(by)));
+}
+
+void HostInput::MenuMousePulse(uint16_t buttons)
+{
+    m_menu_buttons = buttons;
+    m_menu_until_ns = SDL_GetTicksNS() + 120'000'000ull; // as a quick press
 }
 
 // The mouse at window point (x, y) over a panel (menu_pointer.h): hovering selects what is
@@ -278,6 +306,11 @@ void HostInput::HandleEvent(const SDL_Event& e)
                 PointAt(e.motion.x, e.motion.y, false);
             return;
         }
+        if (!m_captured && MenuMouseLive())
+        {
+            MenuMouseAt(e.motion.x, e.motion.y);
+            return;
+        }
         if (m_captured && Port::Photo::Active())
         {
             const float scale = kMouseDegreesPerCount * m_bindings.mouse_sensitivity;
@@ -326,8 +359,29 @@ void HostInput::HandleEvent(const SDL_Event& e)
             Port::AchievementList::RequestToggle(); // right click or the mouse's back button closes it
             return;
         }
+        if (MenuMouseLive())
+        {
+            // The game's menus: left click picks the row under the cursor, right click or the
+            // mouse's back button is B.
+            if (e.button.button == SDL_BUTTON_LEFT && !m_captured)
+            {
+                MenuMouseAt(e.button.x, e.button.y);
+                Port::MenuMouse::Button(true);
+            }
+            else if (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1)
+                MenuMousePulse(kB);
+            if (!m_captured || e.button.button != SDL_BUTTON_LEFT)
+                return;
+        }
         if (!m_captured && e.button.button == SDL_BUTTON_LEFT)
             SetMouseCaptured(true); // the capturing click is not passed on
+        return;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (e.button.button == SDL_BUTTON_LEFT && !m_captured && MenuMouseLive())
+        {
+            MenuMouseAt(e.button.x, e.button.y);
+            Port::MenuMouse::Button(false);
+        }
         return;
     case SDL_EVENT_MOUSE_WHEEL:
         if (Port::PcSettings::IsOpen() && !Port::PcSettings::Capturing())
@@ -339,6 +393,8 @@ void HostInput::HandleEvent(const SDL_Event& e)
             Port::AchievementList::Move(e.wheel.y > 0 ? -1 : e.wheel.y < 0 ? 1 : 0);
         else if (Port::Photo::Active())
             m_photo_pending.zoom += e.wheel.y;
+        else if (MenuMouseLive() && e.wheel.y != 0)
+            MenuMousePulse(e.wheel.y > 0 ? kUp : kDown); // the game's menus: a row up or down
         return;
     case SDL_EVENT_KEY_DOWN:
         if (e.key.scancode == SDL_SCANCODE_F10)
@@ -658,6 +714,13 @@ void HostInput::Update()
         else
             m_script_buttons = 0;
     }
+    if (m_menu_buttons != 0)
+    {
+        if (now_ns < m_menu_until_ns)
+            gamepads[0].buttons |= m_menu_buttons;
+        else
+            m_menu_buttons = 0;
+    }
     UpdatePhotoMode(gamepads, seconds);
     if (Port::PcSettings::TakeOpenRequest())
         Port::PcSettings::Open();
@@ -677,6 +740,26 @@ void HostInput::Update()
             SetMouseCaptured(true);
     }
     m_panel_was_open = panel_open;
+    // The game's menus (menu_mouse.h): a menu up lets the mouse go; it is taken back when the
+    // menus are gone (a click in the game captures it otherwise, as before).
+    Port::MenuMouse::SetEnabled(m_bindings.menu_mouse);
+    const bool menu_live = MenuMouseLive();
+    if (Port::MenuMouse::TakeClick() && menu_live)
+        MenuMousePulse(kA); // a row clicked in the game's menus
+    if (menu_live && m_captured)
+    {
+        SetMouseCaptured(false);
+        m_released_for_menu = true;
+        float x = 0, y = 0;
+        SDL_GetMouseState(&x, &y);
+        MenuMouseAt(x, y);
+    }
+    else if (!menu_live && m_released_for_menu)
+    {
+        m_released_for_menu = false;
+        if (!m_captured && !panel_open && m_window != nullptr && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_INPUT_FOCUS) != 0)
+            SetMouseCaptured(true);
+    }
     UpdatePrompts(gamepads, std::exchange(m_just_connected, -1));
     // In Photo Mode and while the achievement list or PC Settings is open the title sees idle
     // pads (held buttons are released as keystrokes).
@@ -974,6 +1057,8 @@ namespace
             return b.gyro_aim ? "on" : "off";
         else if (_stricmp(name, "AdaptiveTriggers") == 0)
             return b.adaptive_triggers ? "on" : "off";
+        else if (_stricmp(name, "MenuMouse") == 0)
+            return b.menu_mouse ? "on" : "off";
         else if (_stricmp(name, "ButtonPrompts") == 0)
             return b.prompts == Bindings::Prompts::Auto ? "auto" : b.prompts == Bindings::Prompts::Xbox ? "xbox" : "playstation";
         else if (_stricmp(name, "MouseAim") == 0)

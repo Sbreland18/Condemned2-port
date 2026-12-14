@@ -18,4 +18,9 @@ namespace MenuPatches
     const char* PcSettingsText(const uint8_t* key);
     // patches/pc_settings_menu.cpp: keep the Options menu's PC Settings row in game.
     void PcSettingsChunk(uint8_t* data, uint32_t length);
+    // patches/menu_mouse.cpp: add the mouse routine to the menus' code movies.
+    void MenuMouseChunk(uint8_t* data, uint32_t length);
+    // patches/menu_mouse.cpp: a Global.PlaySound argument (a guest string) that is the menus'
+    // routine reporting a menu (then not a sound): true when it was.
+    bool MenuMouseMarker(uint32_t text, uint8_t* base);
 }

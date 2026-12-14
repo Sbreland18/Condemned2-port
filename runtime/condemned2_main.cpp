@@ -41,6 +41,8 @@
 //                      --press and --replay-input (the title's pads) do not. Mouse:FX:FY@S
 //                      moves the free cursor to fractions FX, FY of the window; Click:FX:FY@S
 //                      also clicks the left button there (pointing in the port's panels);
+//                      Right:FX:FY@S clicks the right button there; Wheel:N@S turns the wheel
+//                      N steps (positive: up);
 //                      Pad:BUTTON@S holds a controller button (A B X Y LB RB Up Down Left Right
 //                      Start Back LS RS) on user 0 for 150 ms, as a real gamepad would
 //   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
@@ -170,6 +172,8 @@ int main(int argc, char** argv)
         double at = 0;
         float fx = 0, fy = 0;
         bool click = false;
+        int button = 1;  // the click's SDL mouse button
+        float wheel = 0; // Wheel: steps instead of a move
     };
     std::vector<HostMouse> host_mouse; // --host-key Mouse: / Click:
     std::vector<std::pair<uint16_t, double>> host_pad; // --host-key Pad:
@@ -239,10 +243,21 @@ int main(int argc, char** argv)
                 const size_t comma = std::min(list.find(',', at), list.size());
                 const std::string item = list.substr(at, comma - at);
                 const size_t sign = item.find('@');
-                if (sign != std::string::npos && (item.rfind("Mouse:", 0) == 0 || item.rfind("Click:", 0) == 0))
+                if (sign != std::string::npos && item.rfind("Wheel:", 0) == 0)
                 {
                     HostMouse mouse;
-                    mouse.click = item[0] == 'C';
+                    mouse.wheel = strtof(item.c_str() + 6, nullptr);
+                    mouse.at = strtod(item.c_str() + sign + 1, nullptr);
+                    host_mouse.push_back(mouse);
+                    at = comma + 1;
+                    continue;
+                }
+                if (sign != std::string::npos &&
+                    (item.rfind("Mouse:", 0) == 0 || item.rfind("Click:", 0) == 0 || item.rfind("Right:", 0) == 0))
+                {
+                    HostMouse mouse;
+                    mouse.click = item[0] != 'M';
+                    mouse.button = item[0] == 'R' ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
                     mouse.fx = strtof(item.c_str() + 6, nullptr);
                     const size_t colon = item.find(':', 6);
                     mouse.fy = colon < sign ? strtof(item.c_str() + colon + 1, nullptr) : 0.0f;
@@ -590,12 +605,21 @@ int main(int argc, char** argv)
             else
                 ++it;
         for (auto it = host_mouse.begin(); it != host_mouse.end();)
-            if (elapsed >= it->at)
+            if (elapsed >= it->at && it->wheel != 0)
+            {
+                LOG_KERNEL(INFO, "--host-key: mouse wheel %g", double(it->wheel));
+                SDL_Event wheel{};
+                wheel.type = SDL_EVENT_MOUSE_WHEEL;
+                wheel.wheel.y = it->wheel;
+                input.HandleEvent(wheel);
+                it = host_mouse.erase(it);
+            }
+            else if (elapsed >= it->at)
             {
                 int w = 0, h = 0;
                 SDL_GetWindowSize(presenter.Window(), &w, &h);
                 const float x = it->fx * float(w), y = it->fy * float(h);
-                LOG_KERNEL(INFO, "--host-key: mouse %s at (%.0f, %.0f)", it->click ? "click" : "move", x, y);
+                LOG_KERNEL(INFO, "--host-key: mouse %s at (%.0f, %.0f)", !it->click ? "move" : it->button == SDL_BUTTON_LEFT ? "click" : "right click", x, y);
                 SDL_Event mouse{};
                 mouse.type = SDL_EVENT_MOUSE_MOTION;
                 mouse.motion.x = x, mouse.motion.y = y;
@@ -604,7 +628,7 @@ int main(int argc, char** argv)
                 {
                     mouse = {};
                     mouse.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-                    mouse.button.button = SDL_BUTTON_LEFT;
+                    mouse.button.button = uint8_t(it->button);
                     mouse.button.down = true;
                     mouse.button.x = x, mouse.button.y = y;
                     input.HandleEvent(mouse);

@@ -152,6 +152,7 @@ PPC_FUNC(sub_82214CD8)
     const uint32_t length = PPC_LOAD_U32(stream + 60);
     if (out == 0 || length == 0 || length > 0x100000)
         return;
+    MenuPatches::MenuMouseChunk(base + out, length); // patches/menu_mouse.cpp
     if (Enabled())
         PatchChunk(base + out, length);
     MenuPatches::PauseMenuChunk(base + out, length);  // patches/pause_menu.cpp

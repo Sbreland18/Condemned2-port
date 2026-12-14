@@ -52,4 +52,6 @@
 | Add to Steam on a real Steam install (Steam closed, backup kept) | owner | Phase 7 |
 | Linux one-click build with the game and the Linux launcher window | open: needs hardware | Phase 7 |
 | Photo Mode row in the pause menu (owner's request after Phase 7) | closed: a seventh row made by the menu sprite's own timeline (a new frame, field and splat from bytes freed in the sprite's tag headers), Up / Down / A in the single-player menu; A starts Photo Mode through a PlaySound mark. Keyboard and a real controller for the owner to try | Phase 5 milestone 12 |
+| The mouse in the game's own menus (owner's request after Phase 7) | closed: hover, click, right click / back, wheel in the main menu, pause and list menus | Phase 5 milestone 13 |
+| The mouse on the Options pages and the multiplayer kit screens (Scaleform's hit test never returns their clips; the wheel and right click work there) | open | Phase 5 milestone 13 |
 | PC Settings Ray Tracing page with a real controller, and on AMD / Intel GPUs | open: scripted pad (`Pad:`) and NVIDIA only | Phase 5 milestone 11 |

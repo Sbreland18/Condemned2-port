@@ -79,6 +79,9 @@ GyroSensitivity = 1.0
 # DualSense adaptive triggers: resistance on both triggers, and a vibrating trigger while the
 # game rumbles the controller.
 AdaptiveTriggers = on
+# The mouse in the game's menus: the row under the cursor is selected, a left click picks it,
+# right click goes back, the wheel moves up and down.
+MenuMouse = on
 # Button prompts in the menus and on screen: auto (the symbols of the gamepad last used:
 # PlayStation for a DualShock 4 or DualSense, Xbox for others), xbox or playstation.
 ButtonPrompts = auto
@@ -151,10 +154,11 @@ ButtonPrompts = auto
                 continue;
             }
             if (_stricmp(name.c_str(), "GyroAim") == 0 || _stricmp(name.c_str(), "AdaptiveTriggers") == 0 ||
-                _stricmp(name.c_str(), "InvertY") == 0)
+                _stricmp(name.c_str(), "InvertY") == 0 || _stricmp(name.c_str(), "MenuMouse") == 0)
             {
                 bool& flag = _stricmp(name.c_str(), "GyroAim") == 0            ? b.gyro_aim
                              : _stricmp(name.c_str(), "AdaptiveTriggers") == 0 ? b.adaptive_triggers
+                             : _stricmp(name.c_str(), "MenuMouse") == 0        ? b.menu_mouse
                                                                                : b.invert_y;
                 if (_stricmp(value.c_str(), "on") == 0 || _stricmp(value.c_str(), "true") == 0 || value == "1")
                     flag = true;

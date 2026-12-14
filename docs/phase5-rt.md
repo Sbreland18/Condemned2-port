@@ -624,3 +624,85 @@ Start at 226 s):
   state), so the keyboard path is for the owner to try, as is a real controller.
 - The edits are bound to the owner's copy of `interface\common.bndl`; another copy skips the row with
   a warning ("the … piece differs from the known copy").
+
+## Milestone 13: the mouse in the game's own menus
+
+**What it does.** The owner chose "Yes, after Photo Mode" for the mouse in the game's own Scaleform
+menus. With `bindings.ini` `MenuMouse = on` (the default), while one of the game's menus is up, the
+cursor is free and visible:
+- **Hover:** the row under the cursor is selected, with the menu's own highlight and sound.
+- **Left click:** picks that row. It is a press of A, sent only when the cursor is on a row.
+- **Right click or the mouse's back button:** B.
+- **Wheel:** Up / Down.
+
+When the menu goes away (Resume, a level starting, Photo Mode, PC Settings, the achievement list),
+the mouse is captured again for aiming. This works in the main menu, the pause menu (all seven rows,
+including Achievements and Photo Mode) and the other list menus built on `Control.CMenu`. With
+`MenuMouse = off`, nothing changes and no movie is edited.
+
+**How** (`patches/menu_mouse.cpp`, `runtime/kernel/menu_mouse.*`, `runtime/input/host_input.cpp`;
+tables from `tools/menu_mouse.py` in `patches/menu_mouse.inc`, ActionScript assembler and re-encoder
+in `tools/avm1.py`).
+- **Scaleform's mouse is off in this build.** The movie object's methods `sub_8221ABD0` (move),
+  `sub_8221AAD0` (down) and `sub_8221AB50` (up) feed the view's HandleEvent (`sub_8222CA18`), which
+  only records the state. The view's advance (`sub_8223E698`) reads that state only while the byte at
+  view +232 is set (`8223E908 lbz r11,232(r31) / beq`). That byte is set by `sub_8222BB20`, the view's
+  vtable +160 (EnableMouseSupport), which the 360 game never calls.
+  - The hook on the movie's advance (`sub_8221A808`, once a frame per movie on the UI thread) turns
+    the byte on when the cursor first arrives. It then hands over the cursor's moves and the left
+    button in back-buffer pixels. The view's own matrix subtracts the Hor+ stage offset (224 at 1728
+    wide).
+  - Each batch ends at a button change, so that a press always lasts one advance.
+- **The menus' code.** The 360 menus have no mouse handlers. Each of the two code movies (front end,
+  in-game player) gets a routine of about 1.3 KB. It is placed where the trace statements of a few
+  class tags were: `remove_traces` deletes `trace(...)` statements that only read values, and
+  `encode` rebuilds the tag with branch, function and With sizes fixed and the same length. The tags
+  are edited in memory from copy / literal operations over the owner's bytes, gated by hashes, as for
+  milestone 12.
+  - The routine puts a setter for `m_mcMenu` on `Control.CMenu.prototype`, so every menu clip gets a
+    ticker clip. The menu whose focus moved last (or that was made last) "has the keys". While its
+    clip is visible, it calls `Global.PlaySound("#PORT_MENU_MOUSE")` each frame, and the PlaySound
+    hook answers that instead of playing it. The host frees the cursor while these reports keep
+    coming (a quarter second).
+  - `_global` is a Mouse listener. Its `onMouseMove` asks `Mouse.getTopMostEntity()`, with
+    `gfxExtensions` on, for what is under the cursor. It passes through anything that is not a menu
+    row's text, by setting `hitTestDisable` for the time of the search: a screen dimmer, hidden clips,
+    a row's highlight splat (which reaches over the row above), and menus that don't have the keys.
+    It then climbs to the menu clip and matches the names on the way against the menu's frame labels
+    (`Main_Options_MC` ↔ `options`, `photo_txf` ↔ `photo`). It moves the focus there with the menu's
+    own `HandleKeyDown(38 / 40)`.
+  - `onMouseDown` does the same, then flags a click. The next report says `#PORT_MENU_CLICK`, and the
+    host presses A for 120 ms. The menus act on A through the game's own key path:
+    `HandleKeyDown(13)` alone does not open pages in the main menu.
+- The test harness gained `--host-key Right:FX:FY@S` (right click) and `Wheel:N@S`.
+
+**Verified** (RTX 5090, D3D12, 1728x720 window, scratch folders `build\mm*`, `CONDEMNED2_AS_LOG=1`):
+- **Main menu** (`mm10`, `mm12`): moving to each row's text selects Multiplayer, Instant Action,
+  Fight Club and Single Player in turn. A click on Options logs "a row clicked (A pressed)",
+  "HandleKeyDown(13) in menu2", "StartOptionsMenu()". Pad B returns to the main menu.
+- **Options covering the main menu** (`mm18`): hovering and clicking where the main menu's rows lie
+  does nothing (no focus sounds, no click). Back on the main menu, hover selects Fight Club, then
+  Extras.
+- **Pause** (`mm19`, `mm20`):
+  - Hover selects Restart from Last Save Point, Achievements, then Photo Mode.
+  - Wheel down, down, up moves Restart Mission → Options → Restart Mission.
+  - A click on Achievements opens the list, and a right click closes it.
+  - A click on Photo Mode starts it ("Pause menu: Photo Mode chosen", "Photo Mode: on").
+  - A click on Resume returns to the game.
+- **Multiplayer** (`mm21`): clicking Multiplayer opens it. Wheel down moves its focus
+  ("HandleKeyDown(40) in menu5"), and a right click goes back ("HandleKeyDown(27)"). Main menu hover
+  works again after.
+- The scripted pad (`--replay-input`, `Pad:`) drives every menu as before.
+- Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
+
+**Limits.**
+- **The Options pages and the multiplayer "kit" screens** (the panel on the CRT frame) don't answer
+  hover or clicks: `getTopMostEntity` never returns their clips. The cursor shows there, and the
+  wheel and right click work.
+- A menu that was not made last and whose focus has not moved yet takes the mouse only after its
+  first key press. The menus seen so far take the keys when they open.
+- Rows are found by name: a row whose clip name doesn't contain its frame label (none seen yet) can
+  be used with the keys only.
+- Scripted runs can't hold real keys or test a real mouse's feel, so the owner should try it by
+  hand. The edits are bound to the owner's copy of `interface\common.bndl`; another copy logs "differs
+  from the known copy" and keeps the keys only.

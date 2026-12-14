@@ -116,6 +116,15 @@ private:
     // opened and is taken back when it closes.
     bool m_panel_was_open = false, m_released_for_panel = false;
     void PointAt(float x, float y, bool click);
+    // The mouse in the game's own menus (runtime/kernel/menu_mouse.h): while a menu reports
+    // itself the mouse is let go (m_released_for_menu) and taken back when it goes; right click
+    // and the wheel press B and Up / Down for a moment (m_menu_buttons until m_menu_until_ns).
+    bool MenuMouseLive() const;
+    void MenuMouseAt(float x, float y);
+    void MenuMousePulse(uint16_t buttons);
+    bool m_released_for_menu = false;
+    uint16_t m_menu_buttons = 0;
+    uint64_t m_menu_until_ns = 0;
     bool m_last_pad_playstation = false, m_pad_used = false; // UpdatePrompts
     int m_prompts_shown = -1;                                // Port::PromptSet set last, -1 none
     int m_just_connected = -1;

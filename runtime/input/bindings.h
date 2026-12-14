@@ -40,6 +40,10 @@ struct Bindings
     // DualSense adaptive triggers (AdaptiveTriggers = on, the default): resistance on both
     // triggers, a vibrating trigger while the title rumbles the controller.
     bool adaptive_triggers = true;
+    // The mouse in the game's own menus (MenuMouse = on, the default; patches/menu_mouse.cpp):
+    // while a menu is up the cursor is free, the row under it is selected, a left click is A,
+    // right click B and the wheel Up / Down.
+    bool menu_mouse = true;
     // Controller prompts (ButtonPrompts): Auto follows the gamepad last used (a DualShock 4 or
     // DualSense shows the PlayStation symbols, any other the Xbox letters; the keyboard and
     // mouse change nothing); Xbox or PlayStation always shows that set.
