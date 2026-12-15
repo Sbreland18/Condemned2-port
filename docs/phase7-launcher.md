@@ -99,6 +99,25 @@ Cloud Linux run at `21570dd` (Ubuntu 24.04.5, clang 18.1.3; the coordinator's co
 - No AppImage was made: appimagetool is a new download, the owner's call (CLAUDE.md §2).
 - The Linux launcher's window was not opened: the cloud container has no display.
 
+## Release v1.0.0 (2026-12-15)
+
+The owner asked for the 1.0.0 files for a GitHub release.
+- **Commit:** `cc9b6a1` "Release v1.0.0: launcher version" (launcher 1.0.0 in `Cargo.toml` and
+  `Cargo.lock`), a clean tree equal to origin/main, with no game data in `git ls-files`. Checks:
+  both C++ trees with 0 warnings, ctest 22/22 and 14/14.
+- **No tag was created here.** The owner can create `v1.0.0` on `cc9b6a1` from GitHub's release
+  page. Publishing, uploads and signing are the owner's.
+- **Windows:** `cargo build --release --locked` with 0 warnings; tests 23 passed and 3 ignored.
+  `Condemned2Launcher.exe` is 17,705,984 bytes, sha256
+  `730db10ade0766ce62cdf17992e516026a7cc4749e0ea850d68216c32648ad27`.
+- **Linux** (coordinator, from `cc9b6a1`): 0 warnings; tests 24 passed and 3 ignored.
+  appimagetool 1.9.1 made `Condemned2Launcher-x86_64.AppImage`, 11,717,112 bytes, sha256
+  `f1aa0c887583ba985daec6506b5b47c52ed1bb9b8f7fa0605df3476341a9aeba`. Under Xvfb the window shows
+  "native PC port v1.0.0".
+- **`SHA256SUMS`** (both files, `sha256sum -c` format) is in `launcher/dist/v1.0.0/`
+  (git-ignored). The `.exe` line was checked with `sha256sum -c`.
+- **Release text:** `docs/release-notes-v1.0.0.md`.
+
 ## Release v0.1.0 (2026-12-14)
 
 The owner approved the tag v0.1.0 and the appimagetool download.
