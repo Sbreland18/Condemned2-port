@@ -198,6 +198,9 @@ namespace
                              {"Subtitle size", "SubtitleSize", Store::Graphics,
                               {{"Normal", "normal"}, {"Large", "large"}, {"Extra large", "extra_large"}},
                               "The size of subtitle text. Shows from the next line."},
+                             {"Language", "Language", Store::Graphics,
+                              {{"English", "english"}, {"French", "french"}, {"Italian", "italian"}, {"Spanish", "spanish"}},
+                              "The language of the game's text, menus and subtitles.", true},
                              {"Photo Mode", "PhotoMode", Store::Graphics, kOnOff,
                               "F9, or Back + right stick click, freezes the game and frees the camera."},
                          }});

@@ -4,6 +4,7 @@
 
 #include "guest_memory.h"
 #include "log.h"
+#include "port_config.h"
 #include "vfs.h"
 
 #include <cstdio>
@@ -39,8 +40,16 @@ namespace Achievements
         }
         std::vector<Info> list;
         std::string error;
-        // XDBF language 1 is English, the language XGetLanguage reports (kernel_xam_misc.cpp).
-        if (!ParseXdbf(GuestMemory::GuestToHost<const uint8_t>(address), size, 1, list, error))
+        // The XDBF string table of the language the game is told (graphics.ini Language; XDBF
+        // language ids are XLanguage values), else English (1).
+        const uint8_t* xdbf = GuestMemory::GuestToHost<const uint8_t>(address);
+        const uint32_t language = Port::Config::Get().language;
+        if (language != 1 && !ParseXdbf(xdbf, size, language, list, error))
+        {
+            LOG_KERNEL(INFO, "Achievements: no XDBF strings for language %u (%s); English instead", language, error.c_str());
+            list.clear();
+        }
+        if (list.empty() && !ParseXdbf(xdbf, size, 1, list, error))
         {
             LOG_KERNEL(ERROR, "Achievements: XDBF at %08X (%u bytes) not read: %s", address, size, error.c_str());
             return;

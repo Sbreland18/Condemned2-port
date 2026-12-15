@@ -1077,3 +1077,44 @@ passes. It builds a local repository, fetches its commit into a scratch folder a
 files, the `LICENSE.<piece>` rename and the stamp. An unknown commit is refused.
 `--check` still reports 29 of 29 SDKs and source trees in place. ctest passes on both trees.
 
+## Milestone 20: Language setting
+
+**What it does.** `graphics.ini Language = english | french | italian | spanish`. It also has a
+PC Settings row (Effects > Accessibility), marked "Applies after restart". The setting picks the
+string table the game reads its menus, prompts and subtitles from. The disc has those four
+languages.
+
+**How.**
+- `sub_8283CEA8` reads ExGetXConfigSetting USER 9 (`li r3,3 / li r4,9`).
+- `sub_826F9660` maps the value to an index:
+  - 1 English → 0
+  - 3 German → 2, the table at `database_string\Yeti.strdb`, with no language folder
+  - 4 French → 1
+  - 6 Italian → 3
+  - 5 Spanish → 4
+- `sub_826F9700` turns the index into the path it opens.
+- The shim reports the setting as Xenia's XLanguage value: 1, 4, 5 or 6. XGetLanguage
+  (`sub_82179010`, two strings per language) returns the same value.
+- Achievements take their text from the XDBF string table of that language, with English as the
+  fallback.
+- The read happens once, at boot, so a change applies at the next start.
+- The " (offline)" label follows the opened table (milestone 17).
+
+**Verified.**
+- Runs `build\lang3_<language>` used a profile with subtitles on and started New Game.
+- French, Italian and Spanish each show:
+  - main menu, Options and the mission panel in that language (e.g. "Un joueur" /
+    "Tocando fondo" / "Il fondo");
+  - button prompts "Sélectionner / Seleccionar / Seleziona";
+  - the intro's subtitles in that language, accents included, at 125%.
+- Log lines, one per language:
+  - `string table "Spanish", System Link label " (sin conexión)"`;
+  - `Achievements: 38 in the title's XDBF` (no English fallback logged, so the XDBF carries each
+    language).
+- Checkpoints are written as before (`NtWriteFile save:\checkpoint.sav`).
+- ctest passes on both trees. Builds have 0 warnings.
+
+**Limits.**
+- The port's own pages (PC Settings, achievement pop-up and list, overlay) stay English.
+- The voices were not checked: test runs are muted.
+

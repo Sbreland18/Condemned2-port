@@ -118,6 +118,10 @@ AchievementsInPauseMenu = on
 # (System Link reports "No network connection found."). Xbox LIVE is never available.
 SystemLinkOffline = on
 
+# The game's language: english, french, italian or spanish (the text, menus and subtitles of
+# the disc's string tables). Applies at the next start.
+Language = english
+
 # Ray-traced shadows (GPUs with DirectX Raytracing 1.1): the lights' shadows are traced
 # through the scene instead of drawn with the game's shadow volumes. on or off.
 RtShadows = off
@@ -631,6 +635,20 @@ Preset = custom
                         c.preset = Config::Preset::Medium;
                     else if (Is(value, "low"))
                         c.preset = Config::Preset::Low;
+                    else
+                        ok = false;
+                }
+                else if (Is(name, "Language"))
+                {
+                    ok = true;
+                    if (Is(value, "english"))
+                        c.language = 1;
+                    else if (Is(value, "french"))
+                        c.language = 4;
+                    else if (Is(value, "spanish"))
+                        c.language = 5;
+                    else if (Is(value, "italian"))
+                        c.language = 6;
                     else
                         ok = false;
                 }

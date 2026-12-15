@@ -6,6 +6,7 @@
 #include "guest_memory.h"
 #include "imports.h"
 #include "log.h"
+#include "port_config.h"
 
 #include <ppc_context.h>
 
@@ -254,12 +255,16 @@ PPC_FUNC(__imp__RtlCompareMemoryUlong)
 // NTSTATUS ExGetXConfigSetting(u16 category, u16 setting, void* buffer, u16 buffer_size,
 //                              u16* required_size)
 // Xenia's table (xboxkrnl_xconfig.cc): SECURED (2) / AV_REGION (2) = 0x00001000 (NTSC-U);
-// USER (3) / 1-7 time zone = 0, 9 LANGUAGE = 1 (English), 0xA VIDEO_FLAGS = 0x00040000,
+// USER (3) / 1-7 time zone = 0, 9 LANGUAGE = 1 (English; here graphics.ini Language, see
+// below), 0xA VIDEO_FLAGS = 0x00040000,
 // 0xC RETAIL_FLAGS = 0, 0xE COUNTRY = 103 (US, one byte). Unknown category or setting ->
 // INVALID_PARAMETER_1 / _2; buffer too small -> BUFFER_TOO_SMALL; null buffer with a size ->
 // INVALID_PARAMETER_3. *required_size gets the setting's size either way.
 // Title callers: sub_826BE248 reads USER 1 and 2 (time zone bias and standard name) and fails
-// on a negative status; sub_82173F18 reads SECURED 2 when XexCheckExecutablePrivilege(10).
+// on a negative status; sub_82173F18 reads SECURED 2 when XexCheckExecutablePrivilege(10);
+// sub_8283CEA8 reads USER 9 (`li r4,9 / li r3,3`), and sub_826F9660 maps it to the string table
+// sub_826F9700 opens (1 English, 3 German = database_string\Yeti.strdb, 4 French, 5 Spanish,
+// 6 Italian; others none).
 PPC_FUNC(__imp__ExGetXConfigSetting)
 {
     IMPORT_ENTER(ExGetXConfigSetting);
@@ -283,7 +288,7 @@ PPC_FUNC(__imp__ExGetXConfigSetting)
         if (setting >= 1 && setting <= 7)
             set32(0);
         else if (setting == 9)
-            set32(1);
+            set32(Port::Config::Get().language);
         else if (setting == 0xA)
             set32(0x00040000);
         else if (setting == 0xC)

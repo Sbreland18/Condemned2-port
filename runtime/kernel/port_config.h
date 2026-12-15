@@ -73,6 +73,12 @@ namespace Port
         // it sends is delivered inside this process (no host socket is opened, so nothing
         // leaves the PC). graphics.ini SystemLinkOffline; on by default (the owner's choice).
         bool system_link_offline = true;
+        // The console language the title is told (graphics.ini Language; XGetLanguage and
+        // ExGetXConfigSetting USER 9 LANGUAGE): Xenia's XLanguage values, 1 English (the
+        // default), 4 French, 5 Spanish, 6 Italian, the four string tables Condemned 2's disc
+        // has (sub_826F9660 / sub_826F9700 pick database_string\<language>\Yeti.strdb from it).
+        // Read once at boot: a change applies at the next start.
+        uint32_t language = 1;
         // Ray-traced shadows (Phase 5, docs/phase5-rt.md "Milestone 3"): the shadows of the
         // game's lights come from rays traced through the scene instead of its stencil shadow
         // volumes. Needs DirectX Raytracing 1.1; ignored without it.

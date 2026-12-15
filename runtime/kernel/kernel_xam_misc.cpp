@@ -9,6 +9,7 @@
 #include "kernel_objects.h"
 #include "kernel_video.h"
 #include "log.h"
+#include "port_config.h"
 #include "xam_common.h"
 #include "achievements.h"
 
@@ -201,14 +202,16 @@ PPC_FUNC(__imp__XMsgCancelIORequest)
     ctx.r3.u64 = 0;
 }
 
-// u32 XGetLanguage() -> 1 (English), as Xenia for an NTSC-U title. Condemned 2's only caller,
+// u32 XGetLanguage() -> graphics.ini Language (Xenia's XLanguage: 1 English, the default, as
+// Xenia for an NTSC-U title; 4 French, 5 Spanish, 6 Italian). Condemned 2's only caller,
 // sub_82179010 (0x821790C4), turns values of 10 and above into 1 and uses the result as a table
-// index (0x82179198 rlwinm r31,r31,2,0,29); 0 is XLanguage "invalid".
+// index (0x82179198 rlwinm r31,r31,2,0,29); 0 is XLanguage "invalid". The string table itself
+// follows ExGetXConfigSetting USER 9 (kernel_rtl.cpp), which reports the same language.
 PPC_FUNC(__imp__XGetLanguage)
 {
     (void)base;
     IMPORT_ENTER(XGetLanguage);
-    ctx.r3.u64 = 1;
+    ctx.r3.u64 = Port::Config::Get().language;
 }
 
 // void XGetVideoMode(X_VIDEO_MODE* mode): the same structure as VdQueryVideoMode (Xenia).
