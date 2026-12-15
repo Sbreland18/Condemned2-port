@@ -804,6 +804,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/xex_unpack.py" --check
                 "${CONDEMNED2_DATA_DIR}/game/default.xex" E56BC0089E9614A03D1BC9CA4AF14BF41B18ADC4F69C4EA8762AD5C92DADEDAA)
     set_tests_properties(xex_unpack_matches_xextool PROPERTIES SKIP_RETURN_CODE 77)
+    # tools/fetch_sdks.py's git fallback for source trees, against a local repository (no
+    # network; 77 = skipped without git).
+    add_test(NAME fetch_sdks_git COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/fetch_sdks.py" --self-test)
+    set_tests_properties(fetch_sdks_git PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # Boot tests (Phase 1 definition of done). They run the real title, so they need the local

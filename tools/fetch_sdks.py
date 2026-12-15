@@ -9,6 +9,8 @@ and checked against the SHA-256 recorded here, so a changed or corrupted downloa
     py tools/fetch_sdks.py            # fetch what is missing or wrong
     py tools/fetch_sdks.py --check    # only report the state, download nothing
     py tools/fetch_sdks.py --cache D  # take archives already downloaded into D (checked too)
+    py tools/fetch_sdks.py --git      # source trees by `git fetch` of their pinned commit
+    py tools/fetch_sdks.py --self-test  # the git path against a local repository (no network)
 
 Source trees (TREES: NVIDIA NRD and the two libraries its build uses; the Vulkan headers,
 volk and VMA; the Vulkan validation layers and what they build with) are pinned to the
@@ -17,6 +19,13 @@ the archive's hash. Several archives may unpack into one folder (the CUDA redist
 pieces make one toolkit folder): each then names its own stamp file ('stamp'), and its
 top-level LICENSE is kept as LICENSE.<piece> ('license_as').
 
+Where GitHub's archive downloads are blocked (some CI and cloud networks), a source tree pinned
+to a commit (its archive URL names the commit) is taken with `git fetch --depth 1` of that commit
+instead, when the download fails or with --git: the fetched commit must be the pinned one, and
+`git archive` of it is unpacked as the GitHub archive would be. Its stamp then records
+"git <commit>" (a git archive is not byte-identical to GitHub's zip, so the archive hash cannot
+be checked). Trees pinned by a tag have no commit here and keep needing the archive.
+
 The build works without them: CMake compiles an SDK's integration only when its files are
 present (see runtime/CMakeLists.txt), and the game then offers only the upscalers it has.
 """
@@ -24,6 +33,9 @@ present (see runtime/CMakeLists.txt), and the game then offers only the upscaler
 import argparse
 import hashlib
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -500,41 +512,142 @@ def members(z):
     return {info.filename.replace('\\', '/'): info for info in z.infolist()}
 
 
-def fetch_tree(tree, check, cache):
+def git_source(tree):
+    """(repository URL, commit) a tree can be fetched from with git, or None: its 'git' entry
+    {'repo', 'commit'} if it has one, else the commit its GitHub archive URL names."""
+    if 'git' in tree:
+        return tree['git']['repo'], tree['git']['commit']
+    m = re.fullmatch(r'(https://github\.com/[^/]+/[^/]+)/archive/([0-9a-f]{40})\.zip', tree['archive'])
+    return (m.group(1), m.group(2)) if m else None
+
+
+def git_archive(repo, commit, prefix):
+    """A temporary zip of `commit` of `repo` (members under `prefix`, as in GitHub's archive),
+    from a shallow fetch of that commit only; None if git is missing or the fetch fails or
+    returns another commit. The caller removes it."""
+    git = shutil.which('git')
+    if git is None:
+        print('  no git on PATH for the fallback')
+        return None
+    work = tempfile.mkdtemp(prefix='fetch_sdks_git_')
+    fd, archive = tempfile.mkstemp(suffix='.zip')
+    os.close(fd)
+    try:
+        def run(*args):
+            return subprocess.run([git, '-C', work, *args], capture_output=True, text=True)
+        print('  git fetch %s %s' % (repo, commit))
+        if run('init', '-q').returncode != 0 or run('fetch', '-q', '--depth', '1', repo, commit).returncode != 0:
+            print('  REFUSED  git fetch failed')
+            os.remove(archive)
+            return None
+        head = run('rev-parse', 'FETCH_HEAD').stdout.strip()
+        if head != commit:
+            print('  REFUSED  git fetched %s, not the pinned %s' % (head or 'nothing', commit))
+            os.remove(archive)
+            return None
+        if run('archive', '--format=zip', '--prefix=' + prefix, '-o', archive, 'FETCH_HEAD').returncode != 0:
+            print('  REFUSED  git archive failed')
+            os.remove(archive)
+            return None
+        return archive
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def unpack(archive, tree, dest):
+    """Unpacks the tree's members of `archive` into dest; False if a member would leave it."""
+    with zipfile.ZipFile(archive) as z:
+        for name, info in members(z).items():
+            if not name.startswith(tree['prefix']) or info.is_dir():
+                continue
+            rel = name[len(tree['prefix']):]
+            if rel == 'LICENSE' and 'license_as' in tree:
+                rel = 'LICENSE.' + tree['license_as']
+            path = os.path.normpath(os.path.join(dest, *rel.split('/')))
+            if not path.startswith(os.path.normpath(dest) + os.sep):
+                print('  REFUSED  ' + name + ' (outside the folder)')
+                return False
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with z.open(info) as src, open(path, 'wb') as f:
+                while chunk := src.read(1 << 20):
+                    f.write(chunk)
+    return True
+
+
+def fetch_tree(tree, check, cache, use_git=False):
     """Unpacks a pinned source archive into its folder; the number of problems (0 or 1)."""
     dest = os.path.join(ROOT, *tree['dest'].split('/'))
     stamp = os.path.join(dest, tree.get('stamp', STAMP))
-    if os.path.isfile(stamp) and open(stamp).read().strip() == tree['archive_sha256']:
+    source = git_source(tree)
+    good = {tree['archive_sha256']} | ({'git ' + source[1]} if source else set())
+    if os.path.isfile(stamp) and open(stamp).read().strip() in good:
         print('  ok       ' + tree['dest'])
         return 0
     if check:
         print('  missing  ' + tree['dest'])
         return 1
-    archive = fetch_archive(tree['archive'], tree['archive_sha256'], cache)
+    archive, mark = None, tree['archive_sha256']
+    if not use_git or source is None:
+        try:
+            archive = fetch_archive(tree['archive'], tree['archive_sha256'], cache)
+        except Exception as e:  # blocked or offline: the git fallback below, if the tree has one
+            print('  download failed (%s: %s)' % (type(e).__name__, e))
+            if source is None:
+                raise
+    if archive is None and source is not None:
+        archive, mark = git_archive(source[0], source[1], tree['prefix']), 'git ' + source[1]
     if archive is None:
         return 1
     try:
-        with zipfile.ZipFile(archive) as z:
-            for name, info in members(z).items():
-                if not name.startswith(tree['prefix']) or info.is_dir():
-                    continue
-                rel = name[len(tree['prefix']):]
-                if rel == 'LICENSE' and 'license_as' in tree:
-                    rel = 'LICENSE.' + tree['license_as']
-                path = os.path.normpath(os.path.join(dest, *rel.split('/')))
-                if not path.startswith(os.path.normpath(dest) + os.sep):
-                    print('  REFUSED  ' + name + ' (outside the folder)')
-                    return 1
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with z.open(info) as src, open(path, 'wb') as f:
-                    while chunk := src.read(1 << 20):
-                        f.write(chunk)
+        if not unpack(archive, tree, dest):
+            return 1
         with open(stamp, 'w') as f:
-            f.write(tree['archive_sha256'] + '\n')
-        print('  unpacked ' + tree['dest'])
+            f.write(mark + '\n')
+        print('  unpacked ' + tree['dest'] + (' (git ' + source[1][:12] + ')' if mark != tree['archive_sha256'] else ''))
         return 0
     finally:
         os.remove(archive)
+
+
+def self_test():
+    """The git path against a local repository: a pinned commit unpacks with its stamp, another
+    commit is refused. 0 on success."""
+    if shutil.which('git') is None:
+        print('self-test: no git on PATH (skipped)')
+        return 77
+    with tempfile.TemporaryDirectory() as d:
+        repo, dest = os.path.join(d, 'repo'), os.path.join(d, 'out')
+        def git(*args):
+            subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True,
+                           capture_output=True)
+        os.makedirs(os.path.join(repo, 'include'))
+        with open(os.path.join(repo, 'include', 'a.h'), 'w') as f:
+            f.write('// a\n')
+        with open(os.path.join(repo, 'LICENSE'), 'w') as f:
+            f.write('MIT\n')
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-q', '-m', 'one')
+        commit = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+        tree = {'name': 'self-test', 'archive': 'https://example.invalid/none.zip', 'archive_sha256': '0' * 64,
+                'prefix': 'tree-' + commit + '/', 'dest': '', 'license_as': 'piece',
+                'git': {'repo': repo, 'commit': commit}}
+        global ROOT
+        saved, ROOT = ROOT, dest
+        try:
+            ok = fetch_tree(tree, False, None, use_git=True) == 0
+            stamp = os.path.join(dest, STAMP)
+            ok = ok and os.path.isfile(os.path.join(dest, 'include', 'a.h')) and os.path.isfile(os.path.join(dest, 'LICENSE.piece'))
+            ok = ok and open(stamp).read().strip() == 'git ' + commit
+            ok = ok and fetch_tree(tree, True, None) == 0  # the git stamp counts as in place
+            bad = dict(tree, git={'repo': repo, 'commit': '1' * 40}, dest='')
+            os.remove(stamp)
+            ok = ok and fetch_tree(bad, False, None, use_git=True) == 1  # an unknown commit is refused
+        finally:
+            ROOT = saved
+    print('self-test: ' + ('passed' if ok else 'FAILED'))
+    return 0 if ok else 1
 
 
 def fetch_sdk(sdk, check, cache):
@@ -581,7 +694,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--check', action='store_true', help='report only, download nothing')
     ap.add_argument('--cache', help='a folder of archives already downloaded (checked like downloads)')
+    ap.add_argument('--git', action='store_true', help='source trees pinned to a commit: git fetch it, no archive')
+    ap.add_argument('--self-test', action='store_true', help='check the git path on a local repository')
     args = ap.parse_args()
+    if args.self_test:
+        return self_test()
     failed = []  # names of the SDKs and trees with a problem
     skipped = []  # Windows-only archives (CUDA's windows-x86_64 redist) on another OS
     for sdk in SDKS:
@@ -603,7 +720,7 @@ def main():
             skipped.append(tree['name'])
             continue
         try:
-            if fetch_tree(tree, args.check, args.cache):
+            if fetch_tree(tree, args.check, args.cache, args.git):
                 failed.append(tree['name'])
         except Exception as e:
             print('  FAILED   %s: %s' % (type(e).__name__, e))

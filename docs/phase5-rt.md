@@ -1062,3 +1062,18 @@ the owner).
 **Verified.** Builds: 0 warnings on `build\main` and `build\host` after a fresh configure;
 ctest passes on both.
 
+## Milestone 19: fetch_sdks.py git fallback
+
+**What it does.** Where GitHub's archive downloads are blocked, `tools/fetch_sdks.py` takes a
+source tree pinned to a commit with `git fetch --depth 1 <repo> <commit>` instead. This happens
+when the download fails, or always with `--git`. The fetched `FETCH_HEAD` must be the pinned
+commit; `git archive --prefix=<the archive's prefix>` of it is unpacked by the same code as the
+GitHub zip. The stamp records `git <commit>`, because a git archive is not byte-identical to
+GitHub's zip, and the in-place check accepts that stamp. Trees pinned by a tag (NRD, MathLib,
+DirectX-Headers) have no commit pinned here and still need the archive.
+
+**Verified.** `py -I tools/fetch_sdks.py --self-test` (ctest `fetch_sdks_git`, no network)
+passes. It builds a local repository, fetches its commit into a scratch folder and checks the
+files, the `LICENSE.<piece>` rename and the stamp. An unknown commit is refused.
+`--check` still reports 29 of 29 SDKs and source trees in place. ctest passes on both trees.
+
