@@ -2113,7 +2113,10 @@ bool CommandProcessor::SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& 
     if (it == m_logical_msaa_by_row.end() || it->second == msaa)
         return false;
     const uint32_t logical = it->second;
-    const bool clear = prim == 0x08 && !desc.blend && (!desc.depth_test || desc.depth_func == Rhi::CompareFunc::Always);
+    // A rectangle that writes no colour (blend then changes nothing: Scaleform's stencil clear
+    // before its masks, eDRAM mode 5) is a clear as well.
+    const bool clear = prim == 0x08 && (!desc.blend || desc.write_mask == 0) &&
+                       (!desc.depth_test || desc.depth_func == Rhi::CompareFunc::Always);
     if (!clear)
     {
         LogOnce("Draw through surface %08X (pitch %u, MSAA mode %u) into the logical target of MSAA mode %u: drawn unscaled",
@@ -2142,7 +2145,9 @@ bool CommandProcessor::SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& 
 std::vector<int32_t> CommandProcessor::TileClearShifts(uint32_t prim, const Rhi::PipelineDesc& desc, uint32_t window_br)
 {
     std::vector<int32_t> shifts;
-    if (prim != 0x08 || desc.blend || (desc.depth_test && desc.depth_func != Rhi::CompareFunc::Always))
+    // (A rectangle that writes no colour clears too, blend or not: the menus' stencil clears
+    // before their Scaleform masks, which left tile 2's stencil stale: the noisy rectangle.)
+    if (prim != 0x08 || (desc.blend && desc.write_mask != 0) || (desc.depth_test && desc.depth_func != Rhi::CompareFunc::Always))
         return shifts;
     if (R(Reg::PA_SC_WINDOW_OFFSET) != 0 || (window_br & 0x3FFF) < 0x2000)
         return shifts;

@@ -912,3 +912,34 @@ Options Audio page, hovering a slider's caption selects that slider (it selected
 - Hover over an Options page enters it (the select sound plays), and hover over a tab leaves the
   page (its settings are saved, as with B), as in 13c.
 - The owner should try it by hand: scripted runs can't test a real mouse's feel or the keyboard.
+
+## Milestone 14: the noisy rectangle on the menu panels (open item from Phase 3)
+
+**What it does.** The Extras, Achievements, Unlockables and Multiplayer panels showed a block of
+grey-cyan noise near the top left of their screen. It is gone.
+
+**Why.** The panels draw a grunge texture (512x256 DXT3, `B2A1494A363E937A` in a texture dump)
+through Scaleform stencil masks: a stencil clear (a rectangle list with colour writes off, eDRAM
+mode 5, `RB_DEPTHCONTROL` 0x8701: stencil ALWAYS / REPLACE with ref 0), the mask shapes (ref 1),
+then the grunge with stencil EQUAL 1. The frame is drawn in predicated tiles; the menus clear the
+stencil with window offset 0, in eDRAM coordinates, like the tile clears that Phase 2 already
+repeats at each tile's logical x (`TileClearShifts`). That rule took only clears without blending,
+and Scaleform leaves its blend state on (`RB_BLENDCONTROL` 0x01000706) while writing no colour, so
+the second tile's stencil was never cleared: wherever the stale stencil was 1, the grunge showed
+through. The same clear is drawn through the 4xMSAA view (surface `070201B8`), which was drawn
+unscaled for the same reason.
+
+**How** (`runtime/gpu/command_processor_draw.cpp`). A rectangle list that writes no colour counts
+as a clear whatever its blend state, both in `TileClearShifts` and in `SurfaceViewScale`.
+`--trace-draws` now also logs `RB_STENCILREFMASK` (`sref`).
+
+**Found with** `--show-draw N` (the render target after draw N; draws 415 to 420 of an Extras frame,
+`build\nr_*`), `--trace-draws 1@27500` and `--dump-textures`.
+
+**Verified** (RTX 5090, D3D12, 1728x720, `build\nr5`): Extras, Unlockables and the Multiplayer
+Menu have no noise; "Tile clears (window offset 0, eDRAM coordinates) are drawn at every tile's
+logical x as well". Gameplay in Rock Bottom and the pause menu look as before (`build\nr6`).
+Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
+
+**Limits.** Other draws made with window offset 0 between tiles are still placed by the
+logical-target rule (open item: the per-tile window offset).

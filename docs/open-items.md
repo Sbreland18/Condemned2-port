@@ -17,7 +17,7 @@
 | Type-9 (LZX, XMemDecompress) archive decoder for host tools (shader prebuild, button prompts, `xui_mod.py`): clean-room decoder or libmspack (LGPL, owner approval) | Phase 2 | closed (clean-room, owner's choice) | `runtime/kernel/lzx_decoder.*`, `ArchExtract` (phase3-playable.md, milestone 5) |
 | `XMsgInProcessCall(0xFA, 0x0007001B)` unhandled and `update:` device unmapped (non-fatal) | Phase 1 | closed: dispatched to the XMP handler as Xenia; `update:` stays unmapped (no title update) | Phase 3 stub audit (phase3-playable.md, milestone 6) |
 | Default `graphics.ini` still writes child RT keys (`RtStaticCache` etc.) as on; parents are off, so no RT work runs. Tidy to off | Phase 2 | open | |
-| Multiplayer Menu panel shows a small noisy rectangle at its top left (render artefact; `build\p9\mp_sheet.png`) | Phase 3 | open | |
+| Multiplayer Menu panel shows a small noisy rectangle at its top left (render artefact; `build\p9\mp_sheet.png`) | Phase 3 | closed: the menus' stencil clear (colour writes off, blend left on) is drawn at every tile too, so the second tile's stencil no longer lets the grunge layer through | Phase 5 milestone 14 |
 | System Link joining (a second instance): needs `XNetQosLookup` and a virtual LAN shared between processes; untested | Phase 3 | open | |
 | Guest exceptions (C++ throw, CRT FP exceptions) stop the program with a report instead of running `catch` blocks | Phase 3 | open (none seen) | |
 | Mouse look: `MouseAim = direct` feeds `Kernel::TakeLookDelta`, which no hook reads yet (re-derive the aim hook) | Phase 3 | closed | `patches/mouse_aim.cpp` (phase3-playable.md, milestone 3) |
