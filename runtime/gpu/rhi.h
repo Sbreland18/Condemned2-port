@@ -662,6 +662,9 @@ namespace Rhi
         virtual void ClearDepth(Texture& depth, float value, uint8_t stencil, const Rect* rect = nullptr) = 0;
         virtual void CopyTexture(Texture& dst, uint32_t dst_x, uint32_t dst_y, Texture& src, uint32_t src_x,
                                  uint32_t src_y, uint32_t width, uint32_t height) = 0;
+        // The stencil of a depth-stencil texture (D32_FLOAT_S8) into an R8_UNORM texture of the
+        // same size, byte for byte: sampled, it reads stencil / 255 (depth resolves).
+        virtual void CopyStencil(Texture& dst, Texture& depth_stencil) = 0;
 
         // Draw state and draws. Data passed by pointer is copied into the frame's upload memory.
         virtual void SetRenderTarget(Texture& target, Texture* depth = nullptr) = 0;

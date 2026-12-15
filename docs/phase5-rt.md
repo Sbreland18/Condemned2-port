@@ -1242,3 +1242,31 @@ milestone 9, `build\p55\mods_tint`, `walkpause.txt`):
 - Linux builds have no LibNTC yet: its build block needs MSVC, for nvcc. Building it there
   without CUDA (decode only) is open.
 
+## Milestone 25: the stencil byte of depth resolves
+
+**What it does.** A depth resolve writes the eDRAM depth-stencil word: 24-bit depth in bits
+8-31, stencil in bits 0-7. Until now the stencil byte was always 0. Now it is the stencil:
+- Before the packing pass, `Rhi::Device::CopyStencil` copies the logical depth target's
+  stencil into an R8_UNORM texture of the same size. The pass reads it there.
+- D3D12: one `CopyTextureRegion` from plane 1 (the stencil, R8_TYPELESS) into the R8_UNORM
+  texture.
+- Vulkan: through a buffer the device keeps, since a stencil aspect cannot be copied into a
+  colour image without VK_KHR_maintenance8. The stencil aspect goes to the buffer, and the
+  buffer goes to the image.
+- The "Resolve target" log line now says "depth" for depth resolves.
+
+**Verified** (RTX 5090, `walkpause.txt`, `--show-resolve 015BE000` (Rock Bottom's depth
+resolve), capture at 185 s, `--gpu-validation`):
+- With a temporary probe that cleared a scratch depth target's stencil to 0xA5 and copied that
+  in (removed again), all 1244160 pixels of the shown resolve have red = 165 on D3D12
+  (`build\st_probe_d3d12`) and on Vulkan (`build\st_probe_vulkan`).
+- With the game's own stencil (`build\st_show_d3d12`, `build\st_show_vulkan`), red is 0
+  everywhere on both: Rock Bottom draws no stencil volumes (open item 36). The two backends
+  match pixel for pixel in that channel.
+- Neither the D3D12 debug layer nor the Vulkan validation layer logged anything new.
+- The title rebuilds depth from alpha, blue and green (PS 5709F0B62A87117C), so it never reads
+  this byte in Rock Bottom.
+
+**Limits.**
+- Whether a later level reads the stencil from a depth copy is not known.
+

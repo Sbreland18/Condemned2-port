@@ -368,6 +368,7 @@ private:
     std::map<uint32_t, ResolvedTexture> m_resolved;                       // by physical base
     std::map<std::string, std::unique_ptr<Rhi::Pipeline>> m_pipelines;    // by pipeline description
     std::unique_ptr<Rhi::Pipeline> m_depth_pack;                          // depth resolve packing pass
+    std::unique_ptr<Rhi::Texture> m_stencil_copy;                         // its stencil (R8_UNORM, CopyStencil)
     bool m_depth_pack_failed = false;
     std::unique_ptr<Rhi::Pipeline> m_stretch_alpha;                       // Stretch's pass, alpha only
     std::unique_ptr<Rhi::Pipeline> m_stretch;                             // Stretch's pass

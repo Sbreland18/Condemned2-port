@@ -1568,6 +1568,53 @@ namespace
             vkCmdCopyImage(m_frames[m_frame_slot].commands, s.image, src_layout, d.image, dst_layout, count, regions);
         }
 
+        // Vulkan copies no stencil into a colour image (before VK_KHR_maintenance8): the stencil
+        // aspect goes to a buffer (one byte a texel, tightly packed) and from it into the R8
+        // image. The buffer is the device's, kept for the next copy.
+        void CopyStencil(Rhi::Texture& dst, Rhi::Texture& depth_stencil) override
+        {
+            auto& d = static_cast<VulkanTexture&>(dst);
+            auto& s = static_cast<VulkanTexture&>(depth_stencil);
+            if (!EnsureOpen() || s.desc.format != Rhi::Format::D32_FLOAT_S8 || d.desc.format != Rhi::Format::R8_UNORM ||
+                d.desc.width != s.desc.width || d.desc.height != s.desc.height)
+                return;
+            const uint32_t bytes = s.desc.width * s.desc.height;
+            if (m_stencil_scratch == nullptr || m_stencil_scratch->Size() < bytes)
+            {
+                m_stencil_scratch.reset();
+                m_stencil_scratch = CreateBuffer(bytes, "stencil copy (depth resolves)");
+                if (m_stencil_scratch == nullptr)
+                    return;
+            }
+            auto& b = static_cast<VulkanBuffer&>(*m_stencil_scratch);
+            EndRendering();
+            VkCommandBuffer cb = m_frames[m_frame_slot].commands;
+            Use(s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            Use(d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            auto buffer_barrier = [&](VkAccessFlags2 from, VkAccessFlags2 to) {
+                VkBufferMemoryBarrier2 bb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+                bb.srcStageMask = bb.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                bb.srcAccessMask = from;
+                bb.dstAccessMask = to;
+                bb.srcQueueFamilyIndex = bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                bb.buffer = b.buffer;
+                bb.size = VK_WHOLE_SIZE;
+                VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                di.bufferMemoryBarrierCount = 1;
+                di.pBufferMemoryBarriers = &bb;
+                vkCmdPipelineBarrier2(cb, &di);
+            };
+            // The last copy's read of the buffer is done before this one writes it.
+            buffer_barrier(VK_ACCESS_2_TRANSFER_READ_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            VkBufferImageCopy c{};
+            c.imageSubresource = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 0, 1};
+            c.imageExtent = {s.desc.width, s.desc.height, 1};
+            vkCmdCopyImageToBuffer(cb, s.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.buffer, 1, &c);
+            buffer_barrier(VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            vkCmdCopyBufferToImage(cb, b.buffer, d.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        }
+
         // ---- Draw state and draws ------------------------------------------------------------
 
         void SetRenderTarget(Rhi::Texture& target, Rhi::Texture* depth) override
@@ -3249,6 +3296,7 @@ namespace
                 m_overlay_blit.reset();
                 m_overlay_target.reset();
                 m_dummy_buffer.reset();
+                m_stencil_scratch.reset();
                 m_dummy_storage.reset();
                 m_empty_scene.reset();
                 for (PendingRead& r : m_reads)
@@ -5516,6 +5564,7 @@ namespace
         bool m_xess_instance = false;           // the instance has XeSS's extensions (CreateInstance)
         bool m_anti_lag = false;                // VK_AMD_anti_lag with its feature
         bool m_int_dot = false;                 // shaderIntegerDotProduct (1.3) enabled: the NTC decoder
+        std::unique_ptr<Rhi::Buffer> m_stencil_scratch; // CopyStencil's buffer
         std::mutex m_ntc_mutex;                 // the NTC decoder: the warm-up thread and the decodes
         std::thread m_ntc_prepare;              // PrepareNeuralTextures (joined in Shutdown)
         std::unique_ptr<Rhi::Vulkan::NeuralTextureDecoder> m_ntc;

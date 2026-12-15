@@ -3918,6 +3918,26 @@ namespace
             m_list->CopyTextureRegion(&dl, dst_x, dst_y, 0, &sl, &box);
         }
 
+        void CopyStencil(Rhi::Texture& dst, Rhi::Texture& depth_stencil) override
+        {
+            auto& d = static_cast<D3D12Texture&>(dst);
+            auto& s = static_cast<D3D12Texture&>(depth_stencil);
+            if (!EnsureOpen() || s.format != Rhi::Format::D32_FLOAT_S8 || d.format != Rhi::Format::R8_UNORM || d.width != s.width ||
+                d.height != s.height)
+                return;
+            // Plane 1 of a D32_FLOAT_S8X24 resource is the stencil, an R8_TYPELESS plane: a copy
+            // into a texture of that family (R8_UNORM) is a plain byte copy.
+            Use(s, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            Use(d, D3D12_RESOURCE_STATE_COPY_DEST);
+            D3D12_TEXTURE_COPY_LOCATION dl{}, sl{};
+            dl.pResource = d.resource.Get();
+            dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            sl.pResource = s.resource.Get();
+            sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            sl.SubresourceIndex = 1;
+            m_list->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+        }
+
         void SetRenderTarget(Rhi::Texture& target, Rhi::Texture* depth) override
         {
             auto& t = static_cast<D3D12Texture&>(target);

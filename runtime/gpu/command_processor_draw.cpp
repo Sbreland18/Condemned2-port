@@ -1647,8 +1647,8 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
         }
         const float black[4] = {0, 0, 0, 1};
         m_device->ClearTexture(*rt.texture, black);
-        LOG_GPU(INFO, "Resolve target 0x%08X: %ux%u (copy base 0x%08X, window offset %d,%d)", base, pitch, height,
-                R(RB_COPY_DEST_BASE), wx, wy);
+        LOG_GPU(INFO, "Resolve target 0x%08X: %ux%u%s (copy base 0x%08X, window offset %d,%d)", base, pitch, height,
+                depth ? ", depth" : "", R(RB_COPY_DEST_BASE), wx, wy);
     }
     // The title samples its depth copies as 8_8_8_8 and rebuilds depth from alpha, blue and green
     // (high to low byte, e.g. PS 5709F0B62A87117C), so the packed word is not red/blue swapped.
@@ -2559,7 +2559,8 @@ bool CommandProcessor::UpscaleScene(Rhi::Texture& scene, Rhi::Texture& input)
 
 // Depth resolve: the eDRAM depth-stencil word (24-bit unorm depth in bits 8-31, stencil in
 // bits 0-7, see ClearAfterResolve) written to an 8_8_8_8 texture with red in bits 0-7, by a
-// pass over the rectangle reading the logical depth target. The stencil byte is written as 0.
+// pass over the rectangle reading the logical depth target. The stencil byte comes from a copy
+// of the target's stencil (Rhi::Device::CopyStencil, R8_UNORM), made before the pass.
 // The same pass writes the depth (the 24-bit value as unorm) to `depth_target` (R32_FLOAT),
 // which k_24_8 fetches of the copy sample (BindTexture).
 void CommandProcessor::PackDepth(Rhi::Texture& target, Rhi::Texture& depth_target, const Rhi::Rect& rect, float scale_x, float scale_y)
@@ -2574,15 +2575,17 @@ float4 main(uint id : SV_VertexID) : SV_Position
 }
 )HLSL";
         static const char kPixel[] = R"HLSL(
-cbuffer SharedConstants : register(b2, space4) { uint g_Depth; float2 g_Scale; };
+cbuffer SharedConstants : register(b2, space4) { uint g_Depth; float2 g_Scale; uint g_Stencil; };
 Texture2D<float4> g_Textures[] : register(t0, space0);
 struct Out { float4 packed : SV_Target0; float depth : SV_Target1; };
 Out main(float4 pos : SV_Position)
 {
     // g_Scale: depth pixels per target pixel (below 1 for a scene drawn at a lower resolution).
-    uint d24 = uint(round(saturate(g_Textures[g_Depth].Load(int3(pos.xy * g_Scale, 0)).r) * 16777215.0));
+    int3 at = int3(pos.xy * g_Scale, 0);
+    uint d24 = uint(round(saturate(g_Textures[g_Depth].Load(at).r) * 16777215.0));
+    uint stencil = uint(round(g_Textures[g_Stencil].Load(at).r * 255.0));
     Out o;
-    o.packed = float4(0, d24 & 0xFF, (d24 >> 8) & 0xFF, d24 >> 16) / 255.0;
+    o.packed = float4(stencil, d24 & 0xFF, (d24 >> 8) & 0xFF, d24 >> 16) / 255.0;
     o.depth = float(d24) / 16777215.0;
     return o;
 }
@@ -2601,8 +2604,25 @@ Out main(float4 pos : SV_Position)
     }
     if (m_depth_pack == nullptr)
         return; // logged above
-    LogOnce("Depth resolves write the stencil byte as 0");
-    uint32_t shared[4] = {m_device->TextureIndex(*m_depth, Rhi::Swizzle{}), 0, 0, 0};
+    if (m_stencil_copy == nullptr || m_stencil_copy->Width() != m_depth->Width() || m_stencil_copy->Height() != m_depth->Height())
+    {
+        Rhi::TextureDesc td;
+        td.width = m_depth->Width();
+        td.height = m_depth->Height();
+        td.format = Rhi::Format::R8_UNORM;
+        td.name = "eDRAM stencil (depth resolve copy)";
+        m_stencil_copy = m_device->CreateTexture(td);
+        if (m_stencil_copy == nullptr)
+        {
+            LOG_GPU(ERROR, "Depth resolve: the %ux%u stencil copy could not be made", td.width, td.height);
+            return;
+        }
+    }
+    {
+        Rhi::ScopedMarker marker(*m_device, "Depth resolve: copy the stencil");
+        m_device->CopyStencil(*m_stencil_copy, *m_depth);
+    }
+    uint32_t shared[4] = {m_device->TextureIndex(*m_depth, Rhi::Swizzle{}), 0, 0, m_device->TextureIndex(*m_stencil_copy, Rhi::Swizzle{})};
     memcpy(&shared[1], &scale_x, 4);
     memcpy(&shared[2], &scale_y, 4);
     m_device->SetRenderTargets(target, depth_target, nullptr);
