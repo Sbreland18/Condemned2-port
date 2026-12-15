@@ -424,6 +424,61 @@ bool Kernel::DirectLookLive()
 
 namespace
 {
+    // Toggle sprint (Kernel::SetSprintToggle). LB is Condemned 2's sprint, held: measured in
+    // Rock Bottom's alley from a standstill, the camera moves about 240 units a second walking,
+    // 300 to 420 with LB held, and back to 240 when LB is only tapped (docs/phase5-rt.md,
+    // milestone 16). With the toggle on, a press of LB during play (the camera free,
+    // DirectLookLive) holds LB for the title until the left stick has rested in its dead zone
+    // for half a second, LB is pressed again, or the camera is taken (a menu, a prompt).
+    std::atomic<bool> g_sprint_toggle{false};
+    struct SprintLatch
+    {
+        bool latched = false, raw_was = false, swallow = false;
+        double centred_since = -1;
+    } g_sprint;
+    constexpr uint16_t kLeftShoulder = 0x0100;
+    constexpr int kLeftDeadZone = 7849; // XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE
+
+    void ApplySprintToggle(Kernel::PadState& pad, double now)
+    {
+        SprintLatch& s = g_sprint;
+        const bool raw = (pad.buttons & kLeftShoulder) != 0;
+        const bool pressed = raw && !s.raw_was;
+        s.raw_was = raw;
+        if (!g_sprint_toggle.load(std::memory_order_relaxed))
+        {
+            s.latched = s.swallow = false;
+            return;
+        }
+        const bool play = Kernel::DirectLookLive();
+        if (s.latched && (pressed || !play))
+        {
+            s.latched = false;
+            s.swallow = pressed; // that press ends the sprint: not sent until LB is let go
+        }
+        else if (!s.latched && pressed && play)
+        {
+            s.latched = true;
+            s.centred_since = -1;
+        }
+        if (s.latched)
+        {
+            const bool centred = std::abs(int(pad.thumb_lx)) < kLeftDeadZone && std::abs(int(pad.thumb_ly)) < kLeftDeadZone;
+            if (!centred)
+                s.centred_since = -1;
+            else if (s.centred_since < 0)
+                s.centred_since = now;
+            else if (now - s.centred_since >= 0.5)
+                s.latched = false;
+        }
+        if (s.swallow && !raw)
+            s.swallow = false;
+        if (s.latched)
+            pad.buttons |= kLeftShoulder;
+        else if (s.swallow)
+            pad.buttons &= uint16_t(~kLeftShoulder);
+    }
+
     // The pad of `user` (0-3) as the title sees it: the provider's, plus the script on user 0.
     // False if no device is connected for the user.
     bool ReadPad(uint32_t user, Kernel::PadState& pad)
@@ -463,6 +518,8 @@ namespace
             g_record << text;
             g_record.flush();
         }
+        // After recording, so a recording holds the pad as it was and replays toggle the same.
+        ApplySprintToggle(pad, now);
         return true;
     }
 
@@ -625,4 +682,10 @@ PPC_FUNC(__imp__XamInputGetKeystrokeEx)
         return;
     }
     ctx.r3.u64 = ERROR_EMPTY;
+}
+
+void Kernel::SetSprintToggle(bool on)
+{
+    if (g_sprint_toggle.exchange(on) != on)
+        LOG_KERNEL(INFO, "Sprint: %s (bindings.ini SprintMode)", on ? "toggle (a press of LB keeps it while moving)" : "hold");
 }

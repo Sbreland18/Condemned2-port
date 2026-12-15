@@ -44,6 +44,10 @@ struct Bindings
     // while a menu is up the cursor is free, the row under it is selected, a left click is A,
     // right click B and the wheel Up / Down.
     bool menu_mouse = true;
+    // Sprint (LB, Left Shift; SprintMode = hold, the default, or toggle): the game sprints
+    // while LB is held. Toggle: a press keeps it held while the player moves (Kernel::
+    // SetSprintToggle, kernel_input.cpp).
+    bool sprint_toggle = false;
     // Controller prompts (ButtonPrompts): Auto follows the gamepad last used (a DualShock 4 or
     // DualSense shows the PlayStation symbols, any other the Xbox letters; the keyboard and
     // mouse change nothing); Xbox or PlayStation always shows that set.

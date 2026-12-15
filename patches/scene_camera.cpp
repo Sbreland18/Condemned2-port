@@ -31,6 +31,7 @@
 
 #include <ppc_recomp_shared.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -97,7 +98,26 @@ namespace
         if (g_frame.frame != frame)
         {
             if (g_frame.leader != 0)
+            {
                 LogOnce(g_frame.frame, g_frame.leader_draws, g_frame.leader_context, g_frame.leader_camera);
+                // Debug (CONDEMNED2_EYE_LOG=1): the scene camera's eye every 30 frames, to measure
+                // how fast the player moves (e.g. walking against sprinting).
+                static const bool eye_log = [] {
+#ifdef _WIN32
+                    char* v = nullptr;
+                    size_t n = 0;
+                    const bool set = _dupenv_s(&v, &n, "CONDEMNED2_EYE_LOG") == 0 && v != nullptr && v[0] == '1';
+                    std::free(v);
+                    return set;
+#else
+                    const char* v = std::getenv("CONDEMNED2_EYE_LOG");
+                    return v != nullptr && v[0] == '1';
+#endif
+                }();
+                if (eye_log && g_frame.frame % 30 == 0)
+                    LOG_PATCH(INFO, "Scene camera eye: frame %llu (%.2f, %.2f, %.2f)", static_cast<unsigned long long>(g_frame.frame),
+                              g_frame.leader_camera.eye[0], g_frame.leader_camera.eye[1], g_frame.leader_camera.eye[2]);
+            }
             g_frame.frame = frame;
             g_frame.draws.clear();
             g_frame.leader = 0;

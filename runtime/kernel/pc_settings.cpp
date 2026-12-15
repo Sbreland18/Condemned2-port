@@ -232,6 +232,8 @@ namespace
                               {"Button prompts", "ButtonPrompts", Store::Owned,
                                {{"Automatic", "auto"}, {"Xbox", "xbox"}, {"PlayStation", "playstation"}},
                                "Automatic follows the controller used last."},
+                              {"Sprint", "SprintMode", Store::Owned, {{"Hold", "hold"}, {"Toggle", "toggle"}},
+                               "Hold: sprint while LB is held. Toggle: a press sprints until you stop moving or press it again."},
                               {"Keyboard and mouse", "", Store::Header, {}, ""},
                           }};
             // Every control of bindings.ini, with what it does in Condemned 2.

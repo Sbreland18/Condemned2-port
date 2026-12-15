@@ -978,3 +978,34 @@ screen at 150% (it still fits the 16:9 frame: the clip is 545 stage pixels wide,
 150%). A change made in PC Settings reaches the hook at once (`SetConfigValue`), but was checked
 only through graphics.ini. Subtitles that scroll (more than three lines) scroll in the larger clip.
 
+## Milestone 16: toggle sprint (open item from Phase 4: hold-vs-toggle)
+
+**What it does.** `SprintMode = toggle` (bindings.ini, PC Settings > Controls > Sprint) makes
+sprint a press instead of a hold: a press of LB (Left Shift) sprints until the player stops
+moving for half a second, presses LB again, or a menu or prompt takes the camera. `hold`, the
+default, is the game's own behaviour.
+
+**Which actions are holds.** Measured with the scene camera's eye (`CONDEMNED2_EYE_LOG=1`, a
+debug log every 30 frames in `patches/scene_camera.cpp`) in Rock Bottom's alley, from a
+standstill, stick forward (`build\sp_*`): walking about 240 units a second; LB held 300 to 420;
+LB tapped then walking about 240. So sprint is a hold. The other holds in the manual are not
+made toggles: X (hold opens the forensic wheel, a tap uses the last tool, so a toggle would
+lose the tap), and the triggers (each is also a fist, and both together block or grab, so a
+latched trigger would keep punching).
+
+**How** (`runtime/kernel/kernel_input.cpp`). The toggle is applied where the title reads user 0's
+pad (after the keyboard, gamepads, `--press` and `--replay-input` are merged, and after
+`--record-input`, so a recording keeps the raw pad and replays toggle the same). An LB press
+while `Kernel::DirectLookLive()` (the free-camera look update ran in the last 0.25 s) latches
+LB; the latch ends after 0.5 s with the left stick inside XInput's dead zone (7849), on the next
+LB press (that press is not passed on until LB is released), or when the camera stops being
+free. The input layer sets it from its bindings at start and on every change
+(`Kernel::SetSprintToggle`).
+
+**Verified** (RTX 5090, D3D12, scripted pad, `build\tg_*`): with `SprintMode = toggle` an LB tap
+then stick forward moves at 380 to 410 (as LB held); a tap, 0.9 s with the stick centred, then
+forward again walks (236 to 259). The log shows "Sprint: toggle (a press of LB keeps it while
+moving)". Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
+
+**Limits.** Not yet tried by hand with a real controller (CLAUDE.md asks for that before it is
+relied on); it is off by default. Sprinting backwards or into a wall behaves as the game does.

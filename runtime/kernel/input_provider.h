@@ -54,6 +54,11 @@ namespace Kernel
     void NoteDirectLook(bool camera_free);
     bool DirectLookLive();
 
+    // Toggle sprint (bindings.ini SprintMode = toggle): on user 0, a press of LB (the game's
+    // sprint, a hold) keeps it held while the player moves, as the title sees the pad. Set by
+    // the input layer whenever its bindings change.
+    void SetSprintToggle(bool on);
+
     // Install before the title starts; the provider must outlive the guest.
     void SetInputProvider(InputProvider* provider);
 }

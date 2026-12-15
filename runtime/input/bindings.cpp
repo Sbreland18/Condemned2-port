@@ -82,6 +82,9 @@ AdaptiveTriggers = on
 # The mouse in the game's menus: the row under the cursor is selected, a left click picks it,
 # right click goes back, the wheel moves up and down.
 MenuMouse = on
+# Sprint (LB / Left Shift): hold (the game's: sprint while held) or toggle (a press sprints
+# until you stop moving or press it again).
+SprintMode = hold
 # Button prompts in the menus and on screen: auto (the symbols of the gamepad last used:
 # PlayStation for a DualShock 4 or DualSense, Xbox for others), xbox or playstation.
 ButtonPrompts = auto
@@ -139,6 +142,16 @@ ButtonPrompts = auto
                     b.gyro_sensitivity = s;
                 else
                     LOG_INPUT(WARN, "%s:%d: GyroSensitivity must be above 0", source, number);
+                continue;
+            }
+            if (_stricmp(name.c_str(), "SprintMode") == 0)
+            {
+                if (_stricmp(value.c_str(), "hold") == 0)
+                    b.sprint_toggle = false;
+                else if (_stricmp(value.c_str(), "toggle") == 0)
+                    b.sprint_toggle = true;
+                else
+                    LOG_INPUT(WARN, "%s:%d: SprintMode must be hold or toggle", source, number);
                 continue;
             }
             if (_stricmp(name.c_str(), "ButtonPrompts") == 0)
