@@ -403,7 +403,7 @@ with `ntc_pack`). It is decoded on the GPU when the texture is first used, and w
 - The decoder and encoder are made at start (2226 ms, off the game thread), ahead of the first file.
 
 **Limits:**
-- D3D12 only. The Vulkan backend reports neural textures unavailable.
+- D3D12 only at first; the Vulkan backend has them since milestone 24.
 - A texture takes about 100 ms to decode the first time it is used. No frame of that run took over 50 ms.
 - Not tested on AMD or Intel GPUs (DP4a path; open item from *Condemned*).
 
@@ -1203,4 +1203,42 @@ keys; times in the window's clock, recording `--record-input`):
 - The TV-antenna and knob prompts come later in the game.
 - Both are left for the owner. The bindings comment no longer says the wheel follows the mouse:
   W A S D (the left stick) picks.
+
+## Milestone 24: Neural textures on Vulkan
+
+**What it does.** The Vulkan backend decodes `.ntc` material overrides on the GPU, as D3D12
+does (`runtime/gpu/vulkan/vulkan_ntc.cpp`, a port of `d3d12_ntc.cpp`):
+- The same passes: LibNTC's Int8 decoder (DP4a), then with `NeuralTexturesBc7` its BC7 encoder
+  and image-difference pass. The shaders are LibNTC's own SPIR-V.
+- The commands run through the device's one-off submit on the GPU thread, which owns the queue.
+- The decoder writes RGBA32F, because DXC types the shader's `RWTexture2D<float4>` as
+  `Rgba32f`. A blit then turns that into RGBA8, which is what D3D12 writes through its RGBA8
+  view. The encoder, the difference pass and the readback all read the RGBA8 copy.
+- The device turns on `shaderIntegerDotProduct` (Vulkan 1.3) where the GPU has it. Without it,
+  or without A4R4G4B4 filtering for the latents, the decoder logs why and `.ntc` files are not
+  used.
+- LibNTC is now built with its Vulkan part (runtime/CMakeLists.txt). It uses the pinned
+  Vulkan-Headers and builds from a copy of its sources in the build folder, with its one Slang
+  shader left out (the CoopVec FP8 decoder, which the port never asks for). No download, and
+  the fetched tree is unchanged.
+- The LibNTC build folder is now `libntc-build`, because the CMake cache of the old `libntc`
+  folder points at the fetched sources.
+
+**Verified** (RTX 5090, `Backend = vulkan`, `--gpu-validation`, the red-tinted coat from
+milestone 9, `build\p55\mods_tint`, `walkpause.txt`):
+- `build\ntcvk2` (BC7):
+  - "Neural textures: NVIDIA Neural Texture Compression 0.10.1 on Vulkan";
+  - "decoder and BC7 encoder ready in 126 ms";
+  - "1024x1024 encoded to BC7 on the GPU (51.3 dB against the decode)", the same figure as
+    D3D12;
+  - "decoded in 11.7 ms";
+  - the coat is red in the 185 s capture.
+- `build\ntcvk3` (RGBA8): "500 KB file for 4096 KB of texels, decoded in 12.1 ms".
+- The validation layer logged nothing new. Its one message, "Vertex attribute at location 0
+  not consumed", is in a Vulkan run without neural textures too (`build\ntcvk0`).
+
+**Limits.**
+- Not tested on AMD or Intel GPUs (DP4a, `shaderIntegerDotProduct`).
+- Linux builds have no LibNTC yet: its build block needs MSVC, for nvcc. Building it there
+  without CUDA (decode only) is open.
 

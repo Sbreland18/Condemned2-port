@@ -378,7 +378,10 @@ if(CONDEMNED2_RHI_D3D12)
     # linked by the ntc_pack tool. With the CUDA 13.3.1 redistributable zips in
     # runtime/thirdparty/cuda (no install) LibNTC can also compress (ntc_pack); without them it
     # only decodes. Its shaders are compiled by ShaderMake with the pinned DXC 1.10: no compiler
-    # is downloaded, and the Vulkan and Slang parts are off.
+    # is downloaded. The Vulkan part is on (gpu/vulkan/vulkan_ntc.cpp) with the pinned
+    # Vulkan-Headers; its one Slang shader (the CoopVec FP8 decoder, which the port never asks
+    # for: both backends decode with Int8) is left out, by two checked edits to a copy of the
+    # LibNTC sources in the build folder (the fetched tree is not touched).
     set(NTC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ntc")
     set(CUDA_REDIST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/cuda")
     if(EXISTS "${NTC_SOURCE_DIR}/libntc/include/libntc/ntc.h" AND EXISTS "${NTC_SOURCE_DIR}/libntc/external/libdeflate/libdeflate.h"
@@ -394,13 +397,13 @@ if(CONDEMNED2_RHI_D3D12)
     endif()
     if(DEFINED CONDEMNED2_VS_DIR AND EXISTS "${CONDEMNED2_VS_DIR}/VC/Auxiliary/Build/vcvars64.bat")
         include(ExternalProject)
-        set(NTC_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/libntc")
+        set(NTC_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/libntc-build") # (libntc-src is its copy of the sources)
         file(TO_NATIVE_PATH "${CONDEMNED2_VS_DIR}/VC/Auxiliary/Build/vcvars64.bat" NTC_VCVARS)
         set(NTC_ENV "${CMAKE_CURRENT_BINARY_DIR}/libntc-msvc-env.cmd")
         file(WRITE "${NTC_ENV}" "@call \"${NTC_VCVARS}\" >nul 2>&1 || exit /b 1\r\n@%*\r\n")
         set(NTC_ARGS
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
-            -DNTC_WITH_VULKAN=OFF -DNTC_WITH_DX12=ON -DNTC_WITH_PREBUILT_SHADERS=ON
+            -DNTC_WITH_DX12=ON -DNTC_WITH_PREBUILT_SHADERS=ON
             -DFETCHCONTENT_FULLY_DISCONNECTED=ON
             "-DFETCHCONTENT_SOURCE_DIR_DIRECTX-HEADERS=${NTC_SOURCE_DIR}/directx-headers"
             "-DFETCHCONTENT_SOURCE_DIR_SHADERMAKE=${NTC_SOURCE_DIR}/shadermake"
@@ -415,8 +418,59 @@ if(CONDEMNED2_RHI_D3D12)
             list(APPEND NTC_ARGS -DNTC_WITH_CUDA=OFF)
             message(STATUS "NVIDIA LibNTC: found, without CUDA: decoding only (ntc_pack is left out)")
         endif()
+        # The build folder's copy of LibNTC, with the CoopVec SPIR-V shader (Slang) left out. A
+        # file is written only when its contents change, so a configure does not rebuild LibNTC.
+        set(NTC_COPY_DIR "${CMAKE_CURRENT_BINARY_DIR}/libntc-src")
+        set(NTC_EDITED src/CMakeLists.txt src/Shaders.cpp)
+        file(COPY "${NTC_SOURCE_DIR}/libntc/" DESTINATION "${NTC_COPY_DIR}" REGEX "/src/(CMakeLists\\.txt|Shaders\\.cpp)$" EXCLUDE)
+        file(READ "${NTC_SOURCE_DIR}/libntc/src/CMakeLists.txt" NTC_LISTS)
+        file(READ "${NTC_SOURCE_DIR}/libntc/src/Shaders.cpp" NTC_SHADERS)
+        set(NTC_VULKAN ON)
+        foreach(NTC_ANCHOR "add_custom_command(TARGET libntc-shaders PRE_BUILD BYPRODUCTS \${shader_byproducts_coopvec_spirv}" "-D __SLANG__=1)")
+            string(FIND "${NTC_LISTS}" "${NTC_ANCHOR}" NTC_AT)
+            if(NTC_AT LESS 0)
+                set(NTC_VULKAN OFF)
+            endif()
+        endforeach()
+        foreach(NTC_ANCHOR "#include <DecompressCoopVecFP8.spirv.h>" "        SET_SHADER_BYTECODE(g_DecompressCoopVecFP8_spirv);")
+            string(FIND "${NTC_SHADERS}" "${NTC_ANCHOR}" NTC_AT)
+            if(NTC_AT LESS 0)
+                set(NTC_VULKAN OFF)
+            endif()
+        endforeach()
+        if(NTC_VULKAN)
+            string(REPLACE "add_custom_command(TARGET libntc-shaders PRE_BUILD BYPRODUCTS \${shader_byproducts_coopvec_spirv}"
+                           "if (NTC_WITH_VULKAN_COOPVEC) # Condemned 2 port: no Slang\n        add_custom_command(TARGET libntc-shaders PRE_BUILD BYPRODUCTS \${shader_byproducts_coopvec_spirv}"
+                           NTC_LISTS "${NTC_LISTS}")
+            string(REPLACE "-D __SLANG__=1)" "-D __SLANG__=1)\n        endif()" NTC_LISTS "${NTC_LISTS}")
+            string(REPLACE "#include <DecompressCoopVecFP8.spirv.h>"
+                           "#if NTC_WITH_VULKAN_COOPVEC // Condemned 2 port: no Slang\n#include <DecompressCoopVecFP8.spirv.h>\n#endif" NTC_SHADERS
+                           "${NTC_SHADERS}")
+            string(REPLACE "        SET_SHADER_BYTECODE(g_DecompressCoopVecFP8_spirv);"
+                           "#if NTC_WITH_VULKAN_COOPVEC\n        SET_SHADER_BYTECODE(g_DecompressCoopVecFP8_spirv);\n#else\n        *pOutData = nullptr;\n        *pOutSize = 0;\n#endif"
+                           NTC_SHADERS "${NTC_SHADERS}")
+        else()
+            message(STATUS "NVIDIA LibNTC: the sources are not the 0.10.1 the build knows; its Vulkan part is left out")
+        endif()
+        foreach(NTC_PAIR "src/CMakeLists.txt|NTC_LISTS" "src/Shaders.cpp|NTC_SHADERS")
+            string(REPLACE "|" ";" NTC_PAIR "${NTC_PAIR}")
+            list(GET NTC_PAIR 0 NTC_FILE)
+            list(GET NTC_PAIR 1 NTC_VAR)
+            set(NTC_OLD "")
+            if(EXISTS "${NTC_COPY_DIR}/${NTC_FILE}")
+                file(READ "${NTC_COPY_DIR}/${NTC_FILE}" NTC_OLD)
+            endif()
+            if(NOT NTC_OLD STREQUAL "${${NTC_VAR}}")
+                file(WRITE "${NTC_COPY_DIR}/${NTC_FILE}" "${${NTC_VAR}}")
+            endif()
+        endforeach()
+        if(NTC_VULKAN)
+            list(APPEND NTC_ARGS -DNTC_WITH_VULKAN=ON "-DFETCHCONTENT_SOURCE_DIR_VULKAN-HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/vulkan/headers")
+        else()
+            list(APPEND NTC_ARGS -DNTC_WITH_VULKAN=OFF)
+        endif()
         ExternalProject_Add(libntc_build
-            SOURCE_DIR "${NTC_SOURCE_DIR}/libntc"
+            SOURCE_DIR "${NTC_COPY_DIR}"
             BINARY_DIR "${NTC_BINARY_DIR}"
             CONFIGURE_COMMAND "${NTC_ENV}" "${CMAKE_COMMAND}" -G Ninja ${NTC_ARGS} -S <SOURCE_DIR> -B <BINARY_DIR>
             BUILD_COMMAND "${NTC_ENV}" "${CMAKE_COMMAND}" --build <BINARY_DIR>
@@ -424,7 +478,7 @@ if(CONDEMNED2_RHI_D3D12)
             BUILD_BYPRODUCTS "${NTC_BINARY_DIR}/bin/libntc.lib" "${NTC_BINARY_DIR}/bin/libntc.dll")
         add_library(Condemned2LibNtc INTERFACE)
         add_dependencies(Condemned2LibNtc libntc_build)
-        target_include_directories(Condemned2LibNtc SYSTEM INTERFACE "${NTC_SOURCE_DIR}/libntc/include")
+        target_include_directories(Condemned2LibNtc SYSTEM INTERFACE "${NTC_COPY_DIR}/include")
         target_link_libraries(Condemned2LibNtc INTERFACE "${NTC_BINARY_DIR}/bin/libntc.lib")
         set(CONDEMNED2_HAS_NTC ON)
         target_compile_definitions(Condemned2GpuD3D12 PRIVATE CONDEMNED2_HAS_NTC=1)
@@ -448,7 +502,8 @@ if(EXISTS "${VULKAN_SDK_DIR}/headers/include/vulkan/vulkan_core.h" AND EXISTS "$
    AND EXISTS "${VULKAN_SDK_DIR}/vma/include/vk_mem_alloc.h")
     add_library(Condemned2GpuVulkan STATIC gpu/vulkan/vulkan_device.cpp gpu/vulkan/vulkan_libs.cpp
                                           gpu/vulkan/vulkan_shader_compiler.cpp gpu/vulkan/vulkan_upscaler_fsr.cpp
-                                          gpu/vulkan/vulkan_upscaler_xess.cpp gpu/vulkan/vulkan_streamline.cpp)
+                                          gpu/vulkan/vulkan_upscaler_xess.cpp gpu/vulkan/vulkan_streamline.cpp
+                                          gpu/vulkan/vulkan_ntc.cpp)
 if(NOT WIN32)
     # DXC's dxcapi.h (WinAdapter.h) needs Microsoft extensions outside Windows.
     target_compile_options(Condemned2GpuVulkan PRIVATE -fms-extensions)
@@ -465,6 +520,12 @@ endif()
     target_link_libraries(Condemned2ImGuiVulkan PUBLIC Condemned2ImGui)
     target_compile_options(Condemned2ImGuiVulkan PRIVATE -w)
     target_link_libraries(Condemned2GpuVulkan PRIVATE Condemned2ImGuiVulkan Condemned2DisplayInfo)
+    if(CONDEMNED2_HAS_NTC AND NTC_VULKAN)
+        # LibNTC's Vulkan part (built above): the neural texture decoder (gpu/vulkan/vulkan_ntc.cpp).
+        target_compile_definitions(Condemned2GpuVulkan PRIVATE CONDEMNED2_HAS_NTC=1)
+        target_link_libraries(Condemned2GpuVulkan PRIVATE Condemned2LibNtc)
+        message(STATUS "NVIDIA LibNTC for Vulkan: on (neural textures decoded on the GPU)")
+    endif()
     message(STATUS "Vulkan backend: Vulkan-Headers, volk and VMA found")
     # The upscaler SDKs' Vulkan parts (milestone 5), from the same pinned releases as D3D12's.
     if(CONDEMNED2_HAS_FSR AND EXISTS "${FSR_SDK_DIR}/api/include/vk/ffx_api_vk.h"

@@ -37,7 +37,7 @@ Rock Bottom, `walk2.txt`. Details, commands and log lines: `docs/phase5-rt.md`.
   one is your call.
 - **AMD and Intel paths:** FSR 4 / Ray Regeneration, Anti-Lag 2, XeSS on XMX, XeLL, and NTC on
   non-NVIDIA GPUs. No hardware here.
-- **NTC on Vulkan:** the Vulkan backend reports neural textures unavailable.
+- **NTC on Vulkan:** done later, in milestone 24 (docs/phase5-rt.md).
 - **ReSTIR DI:** not worth it with 2–3 lights per tile. Revisit if a later level carries many.
 - **Later levels:** shadow technique, alpha-tested geometry (micromaps) and SER in a heavier scene
   were only measured in Rock Bottom.

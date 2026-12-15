@@ -305,7 +305,11 @@ and `tools/` are pinned to a commit; none of them is modified unless stated.
 - **Build.** `runtime/CMakeLists.txt` builds LibNTC as its own CMake project with MSVC, using
   the `vcvars64.bat` that `vswhere` finds, since nvcc needs MSVC as its host compiler. The
   result is `libntc.dll`:
-  - The Vulkan and Slang parts are off.
+  - The Vulkan part is on (Phase 5 milestone 24), with the pinned Vulkan-Headers 1.4.363 in
+    place of the ones LibNTC would fetch. The Slang part is off: LibNTC is built from a copy of
+    its sources in the build folder (`libntc-src`), with two checked edits that leave out the
+    one Slang shader (the Vulkan CoopVec FP8 decoder, never asked for). The fetched tree is not
+    changed.
   - Its shaders are compiled with the pinned DXC 1.10. ShaderMake downloads no compiler.
   - With the CUDA zips present, LibNTC can also compress. The `ntc_pack` tool is built only
     then.

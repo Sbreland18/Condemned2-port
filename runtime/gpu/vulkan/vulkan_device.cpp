@@ -27,6 +27,7 @@
 
 #include "vulkan_backend.h"
 #include "vulkan_common.h"
+#include "vulkan_ntc.h"
 #include "vulkan_streamline.h"
 #include "vulkan_upscalers.h"
 #include "vulkan_xess.h"
@@ -2604,6 +2605,10 @@ namespace
                 enable_chain(enable_pw);
             // Private data (1.3) where the GPU has it: Streamline's and DLSS's own use.
             enable13.privateData = supported13.privateData;
+            // Integer dot products (1.3) where the GPU has them: the neural texture decoder's
+            // DP4a (vulkan_ntc.cpp).
+            enable13.shaderIntegerDotProduct = supported13.shaderIntegerDotProduct;
+            m_int_dot = supported13.shaderIntegerDotProduct == VK_TRUE;
             const float priority = 1.0f;
             VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
             qi.queueFamilyIndex = m_queue_family;
@@ -3209,11 +3214,14 @@ namespace
             m_prebuild_stop = true;
             if (m_prebuild.joinable())
                 m_prebuild.join();
+            if (m_ntc_prepare.joinable())
+                m_ntc_prepare.join();
             if (m_device != VK_NULL_HANDLE)
             {
                 vkDeviceWaitIdle(m_device);
                 SaveDiskCache();
                 m_retired_upscalers.clear();
+                m_ntc.reset();
                 if (!m_cache_dir.empty())
                     LOG_GPU(INFO, "Vulkan: pipelines this run: %u pre-built and used, %u made (%zu pre-built unused)", m_prebuilt_hits,
                             m_pipelines_made, m_prebuilt.size() + m_prebuilt_compute.size());
@@ -5281,6 +5289,57 @@ namespace
             vkCmdEndRendering(cb);
         }
 
+        // NVIDIA Neural Texture Compression (vulkan_ntc.cpp), as D3D12Device's: the decoder is
+        // made once, by the warm-up thread or the first decode, under m_ntc_mutex.
+        void PrepareNeuralTextures(bool bc7) override
+        {
+            if (m_ntc_prepare.joinable())
+                return;
+            m_ntc_prepare = std::thread([this, bc7] {
+                std::lock_guard<std::mutex> lock(m_ntc_mutex);
+                const auto start = std::chrono::steady_clock::now();
+                if (!MakeNtcDecoder())
+                    return;
+                std::string error;
+                if (!m_ntc->Prepare(bc7, error))
+                    LOG_GPU(WARN, "Neural textures: %s", error.c_str());
+                else
+                    LOG_GPU(INFO, "Neural textures: decoder%s ready in %.0f ms, ahead of the first .ntc file", bc7 ? " and BC7 encoder" : "",
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            });
+        }
+
+        bool MakeNtcDecoder()
+        {
+            if (m_ntc == nullptr && !m_ntc_failed)
+            {
+                const Rhi::Vulkan::DeviceInfo info{m_instance, m_adapter, m_device, m_queue, m_queue_family};
+                m_ntc = Rhi::Vulkan::CreateNtcDecoder(
+                    info, m_allocator, m_int_dot,
+                    [this](const std::function<void(VkCommandBuffer)>& record) { return OneTimeCommands([&](VkCommandBuffer cb) { record(cb); }); },
+                    m_ntc_error);
+                m_ntc_failed = m_ntc == nullptr;
+                if (m_ntc != nullptr)
+                    LOG_GPU(INFO, "Neural textures: %s", m_ntc->Name().c_str());
+                else
+                    LOG_GPU(WARN, "Neural textures: no decoder (%s); .ntc files are not used", m_ntc_error.c_str());
+            }
+            return m_ntc != nullptr;
+        }
+
+        // The decode runs on the caller's thread (the GPU thread, which owns the queue's
+        // submissions) through OneTimeCommands.
+        bool DecodeNeuralTexture(const void* data, size_t size, bool bc7, Rhi::NeuralTextureImage& out, std::string& error) override
+        {
+            std::lock_guard<std::mutex> lock(m_ntc_mutex);
+            if (!MakeNtcDecoder())
+            {
+                error = m_ntc_error;
+                return false;
+            }
+            return m_ntc->Decode(data, size, bc7, out, error);
+        }
+
         // Records and runs commands outside the frame, waiting for them (ReadTexture).
         template <typename Record>
         bool OneTimeCommands(Record record)
@@ -5456,6 +5515,12 @@ namespace
         bool m_slot_timeout_logged = false;
         bool m_xess_instance = false;           // the instance has XeSS's extensions (CreateInstance)
         bool m_anti_lag = false;                // VK_AMD_anti_lag with its feature
+        bool m_int_dot = false;                 // shaderIntegerDotProduct (1.3) enabled: the NTC decoder
+        std::mutex m_ntc_mutex;                 // the NTC decoder: the warm-up thread and the decodes
+        std::thread m_ntc_prepare;              // PrepareNeuralTextures (joined in Shutdown)
+        std::unique_ptr<Rhi::Vulkan::NeuralTextureDecoder> m_ntc;
+        bool m_ntc_failed = false;
+        std::string m_ntc_error;
         bool m_present_id = false;              // VK_KHR_present_id (VSync pacing; Streamline's VK_NV_low_latency2)
         bool m_present_wait = false;            // VK_KHR_present_wait (VsyncPace)
         bool m_present_wait_logged = false;
