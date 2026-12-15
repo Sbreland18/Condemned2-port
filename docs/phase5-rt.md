@@ -1270,3 +1270,29 @@ resolve), capture at 185 s, `--gpu-validation`):
 **Limits.**
 - Whether a later level reads the stencil from a depth copy is not known.
 
+## Milestone 26: the last two eDRAM items
+
+**What it does.**
+- *Draws through another MSAA view.* The draws that `SurfaceViewScale` drew unscaled are 24
+  single points per Rock Bottom frame, through surfaces 028200A0 / 070201B8 (038200F0 at the
+  default aspect). They use VS 61722CF30BD5FA6F, which is 96 bytes of microcode: position
+  (0,0,0,1), no fetches, no memory export. RB_COLOR_MASK and RB_DEPTHCONTROL are 0, stencil is
+  off, scissor is 16x16, and no EVENT_WRITE comes before or after them. They write nothing, so
+  there is nothing to map. Such draws are now named in the log ("writes no colour, depth or
+  stencil: nothing to map") instead of "drawn unscaled".
+- *Tile 1's frame-start clears.* The Phase 2 item said these land on logical 0-672. Phase 4's
+  `TileClearShifts` has drawn every window-offset-0 clear again at each tile's logical x since
+  then. A traced frame (`build\tile3`, `--trace-draws 600@28500`) shows draws 0-3 and 261-262
+  "also at 1 tile x", and tile 1's scene draws are scissored to 608-1280. So the overlap is
+  cleared before tile 1 draws. No code change was needed. The trace line now prints the window
+  x and the number of extra tile positions.
+- *A per-tile eDRAM model* (a render-target cache like Xenia's) is not done. Estimated at 3-5
+  days, it would put at risk the upscalers, the scene buffers and the RT capture, which all
+  read the one logical target. With both items above closed, no known artefact needs it.
+
+**Verified** (RTX 5090, `walkpause.txt`, `--gpu-validation`, `build\tile4_d3d12` and
+`build\tile4_vulkan`):
+- Both backends log the new line for 070201B8 and 038200F0, and no other unscaled draw.
+- Neither the D3D12 debug layer nor the Vulkan validation layer logged anything new (only
+  the pre-existing "Vertex attribute at location 0 not consumed").
+

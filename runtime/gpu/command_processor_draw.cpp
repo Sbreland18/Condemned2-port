@@ -1241,9 +1241,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
             memcpy(&f, &vs_constants[4 * n + k], 4);
             return double(f);
         };
-        LOG_GPU(INFO, "  draw %u rendered: %u %s, scissor (%d,%d)-(%d,%d), colour %08X depth %08X surface %08X, VS %016llX c255 (%g %g %g %g) c0 (%g %g %g %g) c3 (%g %g %g %g)",
-                m_draw_in_frame, g.count, g.indexed ? "indices" : "vertices", left, top, right, bottom, R(RB_COLOR_INFO), R(RB_DEPTH_INFO),
-                R(RB_SURFACE_INFO),
+        LOG_GPU(INFO, "  draw %u rendered: %u %s, scissor (%d,%d)-(%d,%d), window x %d, also at %zu tile x, colour %08X depth %08X surface %08X, VS %016llX c255 (%g %g %g %g) c0 (%g %g %g %g) c3 (%g %g %g %g)",
+                m_draw_in_frame, g.count, g.indexed ? "indices" : "vertices", left, top, right, bottom, window_x, tile_shifts.size(),
+                R(RB_COLOR_INFO), R(RB_DEPTH_INFO), R(RB_SURFACE_INFO),
                 static_cast<unsigned long long>(m_vs), c(255, 0), c(255, 1),
                 c(255, 2), c(255, 3), c(0, 0), c(0, 1), c(0, 2), c(0, 3), c(3, 0), c(3, 1), c(3, 2), c(3, 3));
         // Lighting passes (docs/phase5-rt.md, hybrid RT): the blend, and any constant that holds
@@ -2117,6 +2117,16 @@ bool CommandProcessor::SurfaceViewScale(uint32_t prim, const Rhi::PipelineDesc& 
     // before its masks, eDRAM mode 5) is a clear as well.
     const bool clear = prim == 0x08 && (!desc.blend || desc.write_mask == 0) &&
                        (!desc.depth_test || desc.depth_func == Rhi::CompareFunc::Always);
+    // Draws that write nothing (colour mask 0, no depth test or write, no stencil): a Rock
+    // Bottom frame has 24 single points of VS 61722CF30BD5FA6F (position 0,0,0,1, no fetches, no
+    // memory export) through surfaces 028200A0 and 070201B8, scissor 16x16, RB_DEPTHCONTROL 0,
+    // RB_COLOR_MASK 0, and no EVENT_WRITE around them. Unscaled or not, they change nothing.
+    if (desc.write_mask == 0 && !desc.depth_test && !desc.depth_write && !desc.stencil_test)
+    {
+        LogOnce("Draw through surface %08X (pitch %u, MSAA mode %u) writes no colour, depth or stencil: nothing to map",
+                surface, pitch, msaa);
+        return false;
+    }
     if (!clear)
     {
         LogOnce("Draw through surface %08X (pitch %u, MSAA mode %u) into the logical target of MSAA mode %u: drawn unscaled",
