@@ -1157,3 +1157,18 @@ trace its shadows. Until now the light was only counted.
   inside the box, as for spot projectors.
 - Plain directional lights (`sub_8214BEC8`) are still not lit: none has been seen.
 
+## Milestone 22: Photo Mode's particles (checked: they freeze)
+
+**What.** Milestone 2 said Photo Mode's steam particles keep moving. Its evidence was a frame
+before Photo Mode against a frame after, so the steam had moved before the freeze.
+
+**Verified** (walk into Rock Bottom, `--host-key F9@195`, Photo Mode on at 198.5 s):
+- `build\ph1`: captures at 201 and 205 s are pixel-identical (no pixel differs by more than 8
+  of 255). That includes the steam plume, the falling snow and the rest of the frame.
+- `build\ph4`: 202 and 202.5 s are identical. The only difference between 202 and 206 s is the
+  flashlight's circle, toggled by the scripted pad's B at 205 s. Scripted replay pads go to the
+  game directly, past Photo Mode's input block. Real pads and the keyboard are blocked.
+- A probe on the engine's frame-time getter `sub_822D12E8` (temporary, not committed) found
+  non-zero frame times only on the frame Photo Mode starts (4-8 ms). Every later frame gets 0
+  from every engine timer.
+
