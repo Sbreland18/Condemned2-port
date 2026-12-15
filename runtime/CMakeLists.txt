@@ -794,11 +794,6 @@ add_executable(GraphicsPresetTest gpu/graphics_preset_test.cpp)
 target_link_libraries(GraphicsPresetTest PRIVATE Condemned2Gpu)
 add_test(NAME graphics_preset COMMAND GraphicsPresetTest)
 
-# The PC Settings page in the game's Options (patches/xui_pc_settings.cpp) is a menu scene
-# added to the player's own copy of the menu package: tools/xui_mod.py reads it from
-# source/extracted/Layer0.Arch00 and writes the edited package to the mods folder next to
-# the executable (build output, never committed). Without the game data or Python the
-# game runs with its original Options page.
 find_package(Python3 COMPONENTS Interpreter)
 # tools/xex_unpack.py, the cross-platform stand-in for XexTool (CLAUDE.md §10): its AES against
 # FIPS-197 / SP 800-38A always, and its output against default_unpacked.xex's SHA-256
@@ -809,22 +804,6 @@ if(Python3_Interpreter_FOUND)
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/xex_unpack.py" --check
                 "${CONDEMNED2_DATA_DIR}/game/default.xex" E56BC0089E9614A03D1BC9CA4AF14BF41B18ADC4F69C4EA8762AD5C92DADEDAA)
     set_tests_properties(xex_unpack_matches_xextool PROPERTIES SKIP_RETURN_CODE 77)
-endif()
-set(CONDEMNED2_LAYER0 "${CONDEMNED2_DATA_DIR}/extracted/Layer0.Arch00")
-if(Python3_Interpreter_FOUND AND EXISTS "${CONDEMNED2_LAYER0}")
-    set(CONDEMNED2_MENU_PACKAGE "${CMAKE_CURRENT_BINARY_DIR}/mods/global/ui/XUI/assets.xzp")
-    add_custom_command(OUTPUT "${CONDEMNED2_MENU_PACKAGE}"
-        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/xui_mod.py" build
-                "${CONDEMNED2_LAYER0}" "${CMAKE_CURRENT_BINARY_DIR}/mods"
-        DEPENDS "${PROJECT_SOURCE_DIR}/tools/xui_mod.py" "${PROJECT_SOURCE_DIR}/tools/xui_schema.json" "${CONDEMNED2_LAYER0}"
-        COMMENT "Adding the PC Settings page to the menu package (mods folder)"
-        VERBATIM)
-    add_custom_target(Condemned2MenuPackage ALL DEPENDS "${CONDEMNED2_MENU_PACKAGE}")
-    # The scene reader / writer rebuilds every menu scene and the package byte for byte.
-    add_test(NAME xui_roundtrip
-        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/xui_mod.py" roundtrip "${CONDEMNED2_LAYER0}")
-else()
-    message(STATUS "PC Settings page: no Python 3 or no source/extracted/Layer0.Arch00; the menu package is not built")
 endif()
 
 # Boot tests (Phase 1 definition of done). They run the real title, so they need the local

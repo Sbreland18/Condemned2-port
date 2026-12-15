@@ -104,11 +104,11 @@ namespace
     constexpr size_t kHostStackSize = 64ull * 1024 * 1024;
     constexpr size_t kMainHostStackSize = 256ull * 1024 * 1024;
     constexpr uint32_t X_CREATE_SUSPENDED = 0x1;
-    // ExCreateThread flag 0x80: return the thread object (KTHREAD*) instead of a handle. The
-    // title's GPU setup (sub_826E01B0) creates its per-CPU interpreter threads with flags
-    // 0x80 | affinity << 24 and passes the returned value to KeSetBasePriorityThread
-    // (0x826E0320) and, at shutdown, to KeWaitForSingleObject (sub_826DEF78), both of which
-    // take an object pointer. Same flag meaning as in Xenia's ExCreateThread.
+    // ExCreateThread flag 0x80: return the thread object (KTHREAD*) instead of a handle, as in
+    // Xenia's ExCreateThread (Condemned's GPU setup used it). Condemned 2 never sets it: its
+    // per-CPU threads (sub_82844C00, bl at 0x82844E58) are created with flags 1 (suspended) |
+    // affinity << 24 and a handle, which it turns into the object with ObReferenceObjectByHandle
+    // before KeSetBasePriorityThread(15), KeResumeThread and ObDereferenceObject.
     constexpr uint32_t X_CREATE_RETURN_OBJECT = 0x80;
 
     struct Object
@@ -1110,8 +1110,9 @@ PPC_FUNC(__imp__NtDuplicateObject)
 
 // ExCreateThread(u32* handle_out, u32 stack_size, u32* thread_id_out, u32 xapi_startup,
 //                u32 start_routine, u32 start_context, u32 creation_flags)
-// Verified at the XAPI CreateThread wrapper sub_826BD950: r6 = XAPI startup 0x826BE498,
-// r7 = start routine, r8 = context, r9 = flags (bit 0 = suspended, bits 24-31 = affinity).
+// Verified at Condemned 2's XAPI CreateThread wrapper sub_82652340 (bl at 0x82652384): r6 = XAPI
+// startup 0x82654118, r7 = start routine, r8 = context, r9 = flags (bit 0 = suspended, bits
+// 24-31 = affinity, 1 << processor). The other caller, sub_82844C00, passes no startup (r6 = 0).
 // With an XAPI startup routine the thread runs startup(start_routine, start_context).
 PPC_FUNC(__imp__ExCreateThread)
 {

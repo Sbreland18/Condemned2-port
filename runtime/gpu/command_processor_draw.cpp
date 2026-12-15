@@ -1235,7 +1235,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     }
     if (Tracing())
     {
-        // As uploaded (after the XUI text fix-up above).
+        // The constants as uploaded.
         const auto c = [&](uint32_t n, uint32_t k) {
             float f;
             memcpy(&f, &vs_constants[4 * n + k], 4);

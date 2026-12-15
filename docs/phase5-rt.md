@@ -1033,3 +1033,32 @@ always opens the English table and only the English label shows; the other three
 only if the game is told another language. That would need a language setting (a question for
 the owner).
 
+## Milestone 18: clean-ups carried from Condemned
+
+**What.** Four open items left over from the start of the port:
+- The PC Settings package step in `runtime/CMakeLists.txt` looked for Condemned's
+  `extracted/Layer0.Arch00` and its XUI tool. Condemned 2's menus are Scaleform; its PC Settings
+  row is built in memory (`patches/pc_settings_menu.cpp`). The step, `tools/xui_mod.py` and
+  `tools/xui_schema.json` are removed.
+- The video and thread shims cited Condemned's call sites. They now cite Condemned 2's, found by
+  scanning the generated code for calls to each import thunk:
+  - VdQueryVideoMode: `sub_8266A728` (0x8266A7F0) stores width / height at +21540 / +21544 /
+    +21548.
+  - VdQueryVideoFlags: `sub_8266C580` (0x8266C63C).
+  - VdGetCurrentDisplayInformation: `sub_8266AA60` (0x8266AAD8, copies +0x48 / +0x4A / +0x56).
+  - VdGetCurrentDisplayGamma: `sub_82667758` (0x82667784).
+  - VdGetSystemCommandBuffer and VdPersistDisplay: `sub_8265F2B0` (0x8265F4B4, 0x8265F774; it
+    frees with MmFreePhysicalMemory only on a non-zero result).
+  - VdInitializeScalerCommandBuffer: `sub_8266E098` (0x8266E238, copies `result` dwords).
+  - ExCreateThread: the XAPI wrapper `sub_82652340` (0x82652384, startup 0x82654118) and
+    `sub_82844C00` (0x82844E58: suspended, affinity, then ObReferenceObjectByHandle,
+    KeSetBasePriorityThread 15, KeResumeThread). Flag 0x80 is never used.
+  - VdGetGraphicsAsicID and VdInitializeEDRAM are not imported at all.
+- The Condemned-only shader constant hooks were already gone (Phase 4 milestone 2); the last
+  comment naming them is updated.
+- The default graphics.ini's child RT keys stay on, by design: each does nothing until its
+  parent is on, and the presets set them.
+
+**Verified.** Builds: 0 warnings on `build\main` and `build\host` after a fresh configure;
+ctest passes on both.
+

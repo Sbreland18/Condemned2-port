@@ -56,9 +56,9 @@ namespace Video
     }
 }
 
-// void VdQueryVideoMode(X_VIDEO_MODE* mode). sub_826D9B98 (0x826D9C14) stores width and height
-// into the device (+20420/+20424/+20428); sub_826DDE38 (0x826DDE74) reads the mode too. The old
-// stub left both reading uninitialised stack.
+// void VdQueryVideoMode(X_VIDEO_MODE* mode). sub_8266A728 (bl at 0x8266A7F0) stores the width
+// into the device at +21540 and +21548 and the height at +21544; sub_8266DB50 (0x8266DB88) reads
+// the mode too. A stub that wrote nothing would leave both reading uninitialised stack.
 PPC_FUNC(__imp__VdQueryVideoMode)
 {
     (void)base;
@@ -67,7 +67,8 @@ PPC_FUNC(__imp__VdQueryVideoMode)
 }
 
 // u32 VdQueryVideoFlags(): bit 0 widescreen, bit 1 width >= 1024, bit 2 width >= 1920 (Xenia)
-// -> 3. sub_826DC548 (0x826DC608) skips its height clamp when bit 0 is set.
+// -> 3. sub_8266C580 (bl at 0x8266C63C): with bit 0 set it takes the device's height (+21544)
+// instead of clamping the height it scaled.
 PPC_FUNC(__imp__VdQueryVideoFlags)
 {
     (void)base;
@@ -79,7 +80,9 @@ PPC_FUNC(__imp__VdQueryVideoFlags)
 // +0 front buffer width/height (u16), +8 scaler parameters (source rect 0,0,w,h; scaled output
 // w,h; vertical and horizontal filter type 1), +0x40 overscan l/t/r/b (u16: 320,180,320,180),
 // +0x48 display width/height (u16), +0x4C refresh rate (float), +0x56 actual display width.
-// sub_826D9E40 (0x826D9EF8) copies +0x48, +0x4A, +0x56 and the byte at +4 into the device.
+// sub_8266AA60 (bl at 0x8266AAD8) copies +0x48, +0x4A and +0x56 into the device (+21540,
+// +21544, +21548); sub_82670460 (0x826707B0) reads the byte at +5; sub_8266F718 (0x8266F8E8)
+// also calls it.
 PPC_FUNC(__imp__VdGetCurrentDisplayInformation)
 {
     (void)base;
@@ -105,7 +108,8 @@ PPC_FUNC(__imp__VdGetCurrentDisplayInformation)
 }
 
 // void VdGetCurrentDisplayGamma(u32* type, float* power): type 2 (BT.709), power 2.22222233
-// (Xenia's defaults). sub_826D9258 (0x826D927C) builds its gamma ramp from them.
+// (Xenia's defaults). sub_82667758 (bl at 0x82667784) reads both and looks the type up in a
+// table before building its gamma ramp.
 PPC_FUNC(__imp__VdGetCurrentDisplayGamma)
 {
     (void)base;
@@ -115,8 +119,8 @@ PPC_FUNC(__imp__VdGetCurrentDisplayGamma)
 }
 
 // void VdGetSystemCommandBuffer(void* buffer, u32* value): Xenia zeroes 0x94 bytes, writes
-// 0xBEEF0000 to the first word and 0xBEEF0001 to *value. sub_826CA558 (0x826CA698) passes both
-// to VdSwap (which ignores them) and keeps buffer +4 in the device (+20552).
+// 0xBEEF0000 to the first word and 0xBEEF0001 to *value. Its only caller, the D3D device setup
+// sub_8265F2B0 (bl at 0x8265F4B4), reads *value back (r1+116) for the setup that follows.
 PPC_FUNC(__imp__VdGetSystemCommandBuffer)
 {
     (void)base;
@@ -127,9 +131,9 @@ PPC_FUNC(__imp__VdGetSystemCommandBuffer)
 }
 
 // BOOL VdPersistDisplay(u32, u32* buffer) -> 0, *buffer = 0. The console keeps the last frame
-// on screen across a title switch; there is none here. sub_826CA558 (0x826CAAB4) frees *buffer
-// with MmFreePhysicalMemory only when the result is non-zero, so 0 is the "nothing persisted"
-// path. (Xenia returns 1 with a 64-byte allocation.)
+// on screen across a title switch; there is none here. sub_8265F2B0 (bl at 0x8265F774) frees
+// *buffer with MmFreePhysicalMemory only when the result is non-zero, so 0 is the "nothing
+// persisted" path. (Xenia returns 1 with a 64-byte allocation.)
 PPC_FUNC(__imp__VdPersistDisplay)
 {
     (void)base;
@@ -140,10 +144,11 @@ PPC_FUNC(__imp__VdPersistDisplay)
 }
 
 // u32 VdInitializeScalerCommandBuffer(12 args, dest = arg 10, count = arg 11) -> dwords written.
-// VERIFIED_NOOP: returns 0 and writes nothing. sub_826DE3B8 (0x826DE5F0) has already filled
-// dest with NOPs and copies `result` dwords of it into its command buffer, so 0 adds no scaler
-// commands; this runtime presents through VdSwap and scales on the host. (Xenia returns the
-// count after writing that many NOPs, the same commands in effect.)
+// VERIFIED_NOOP: returns 0 and writes nothing. sub_8266E098 (bl at 0x8266E238) copies `result`
+// dwords of its stack buffer (r1+192) into its command buffer (memcpy sub_8255D270, then the
+// write pointer +48 moves on by as much), so 0 adds no scaler commands; this runtime presents
+// through VdSwap and scales on the host. (Xenia returns the count after writing that many NOPs,
+// the same commands in effect.)
 PPC_FUNC(__imp__VdInitializeScalerCommandBuffer)
 {
     (void)base;
@@ -151,9 +156,8 @@ PPC_FUNC(__imp__VdInitializeScalerCommandBuffer)
     ctx.r3.u64 = 0;
 }
 
-// u32 VdGetGraphicsAsicID() -> 0. VERIFIED_NOOP: sub_826D9F20 (0x826DA0BC) retrains the EDRAM
-// for ids >= 0x10 and calls VdInitializeEDRAM otherwise; neither has hardware to act on here.
-// (Xenia returns 0x11.) Kept at the value every boot so far has used.
+// u32 VdGetGraphicsAsicID() -> 0. Not imported by Condemned 2 (absent from import_table.inc);
+// kept for the shared runtime. (Xenia returns 0x11.)
 PPC_FUNC(__imp__VdGetGraphicsAsicID)
 {
     (void)base;
@@ -163,8 +167,11 @@ PPC_FUNC(__imp__VdGetGraphicsAsicID)
 
 // VERIFIED_NOOP: EDRAM training, display-mode and clock-gating calls have no PC counterpart.
 // Results as Xenia: 0 (VdRetrainEDRAM, VdRetrainEDRAMWorker, VdSetDisplayMode,
-// VdCallGraphicsNotificationRoutines); VdInitializeEDRAM and VdEnableDisableClockGating
-// return nothing the title reads (callers at 0x826DA0E8 and none seen).
+// VdCallGraphicsNotificationRoutines); VdEnableDisableClockGating returns nothing the title
+// reads. Callers in Condemned 2: VdRetrainEDRAM and VdRetrainEDRAMWorker sub_8266E318,
+// VdSetDisplayMode sub_8266AA60, VdCallGraphicsNotificationRoutines sub_8266C720,
+// VdEnableDisableClockGating sub_826618C0. VdInitializeEDRAM is not imported (kept for the
+// shared runtime).
 #define CONDEMNED2_VIDEO_NOOP(Name, result)  \
     PPC_FUNC(__imp__##Name)                  \
     {                                        \
