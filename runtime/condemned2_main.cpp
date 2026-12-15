@@ -44,7 +44,10 @@
 //                      Right:FX:FY@S clicks the right button there; Wheel:N@S turns the wheel
 //                      N steps (positive: up);
 //                      Pad:BUTTON@S holds a controller button (A B X Y LB RB Up Down Left Right
-//                      Start Back LS RS) on user 0 for 150 ms, as a real gamepad would
+//                      Start Back LS RS) on user 0 for 150 ms, as a real gamepad would;
+//                      Hold:NAME:SECONDS@S holds a key (SDL name) or a mouse button (Mouse
+//                      Left / Right / Middle) for SECONDS, through the bindings as the keyboard
+//                      and mouse would; Move:DX:DY@S moves the captured mouse by DX, DY counts
 //   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
 //                      at B (for checking PauseOnFocusLoss / BackgroundFrameRate in scripted runs)
 //   --config-dir DIR   read and write graphics.ini, bindings.ini and audio.ini in DIR instead of
@@ -177,6 +180,14 @@ int main(int argc, char** argv)
     };
     std::vector<HostMouse> host_mouse; // --host-key Mouse: / Click:
     std::vector<std::pair<uint16_t, double>> host_pad; // --host-key Pad:
+    struct HostHold
+    {
+        double at = 0, seconds = 0;
+        bool mouse = false, move = false;
+        int code = 0;
+        float dx = 0, dy = 0;
+    };
+    std::vector<HostHold> host_holds; // --host-key Hold: / Move:
     std::string frame_log;                                        // --frame-log
     for (int i = 1; i < argc;)
     {
@@ -263,6 +274,41 @@ int main(int argc, char** argv)
                     mouse.fy = colon < sign ? strtof(item.c_str() + colon + 1, nullptr) : 0.0f;
                     mouse.at = strtod(item.c_str() + sign + 1, nullptr);
                     host_mouse.push_back(mouse);
+                    at = comma + 1;
+                    continue;
+                }
+                if (sign != std::string::npos && (item.rfind("Hold:", 0) == 0 || item.rfind("Move:", 0) == 0))
+                {
+                    HostHold hold;
+                    hold.at = strtod(item.c_str() + sign + 1, nullptr);
+                    const std::string body = item.substr(5, sign - 5);
+                    const size_t colon = body.rfind(':');
+                    bool ok = colon != std::string::npos;
+                    if (ok && item[0] == 'M')
+                    {
+                        hold.move = true;
+                        hold.dx = strtof(body.c_str(), nullptr);
+                        hold.dy = strtof(body.c_str() + colon + 1, nullptr);
+                    }
+                    else if (ok)
+                    {
+                        const std::string name = body.substr(0, colon);
+                        hold.seconds = strtod(body.c_str() + colon + 1, nullptr);
+                        static constexpr std::pair<const char*, int> kButtons[] = {
+                            {"Mouse Left", SDL_BUTTON_LEFT}, {"Mouse Right", SDL_BUTTON_RIGHT}, {"Mouse Middle", SDL_BUTTON_MIDDLE}};
+                        for (const auto& [n, b] : kButtons)
+                            if (name == n)
+                                hold.mouse = true, hold.code = b;
+                        if (!hold.mouse)
+                        {
+                            hold.code = int(SDL_GetScancodeFromName(name.c_str()));
+                            ok = hold.code != int(SDL_SCANCODE_UNKNOWN);
+                        }
+                    }
+                    if (ok)
+                        host_holds.push_back(hold);
+                    else
+                        fprintf(stderr, "--host-key: \"%s\" is not Hold:NAME:SECONDS@S or Move:DX:DY@S\n", item.c_str());
                     at = comma + 1;
                     continue;
                 }
@@ -592,6 +638,24 @@ int main(int argc, char** argv)
                 key.key.down = false;
                 input.HandleEvent(key);
                 it = host_keys.erase(it);
+            }
+            else
+                ++it;
+        for (auto it = host_holds.begin(); it != host_holds.end();)
+            if (elapsed >= it->at)
+            {
+                if (it->move)
+                {
+                    LOG_KERNEL(INFO, "--host-key: mouse moved by (%g, %g)", double(it->dx), double(it->dy));
+                    input.ScriptMouseMotion(it->dx, it->dy);
+                }
+                else
+                {
+                    LOG_KERNEL(INFO, "--host-key: %s held for %.2f s", it->mouse ? "mouse button" : SDL_GetScancodeName(SDL_Scancode(it->code)),
+                               it->seconds);
+                    input.ScriptHold(it->mouse, it->code, it->seconds);
+                }
+                it = host_holds.erase(it);
             }
             else
                 ++it;

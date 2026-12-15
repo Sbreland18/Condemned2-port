@@ -300,6 +300,8 @@ void HostInput::HandleEvent(const SDL_Event& e)
                     OnGyro(user, e.gsensor.data, e.gsensor.sensor_timestamp);
         return;
     case SDL_EVENT_MOUSE_MOTION:
+    {
+        const bool captured = m_captured || m_script_mouse;
         if (Port::AchievementList::IsOpen() || Port::PcSettings::IsOpen())
         {
             // The panel has the screen; the player's view stays still. The free cursor points.
@@ -307,27 +309,28 @@ void HostInput::HandleEvent(const SDL_Event& e)
                 PointAt(e.motion.x, e.motion.y, false);
             return;
         }
-        if (!m_captured && MenuMouseLive())
+        if (!captured && MenuMouseLive())
         {
             MenuMouseAt(e.motion.x, e.motion.y);
             return;
         }
-        if (m_captured && Port::Photo::Active())
+        if (captured && Port::Photo::Active())
         {
             const float scale = kMouseDegreesPerCount * m_bindings.mouse_sensitivity;
             m_photo_pending.turn[0] += e.motion.xrel * scale;
             m_photo_pending.turn[1] += (m_bindings.invert_y ? e.motion.yrel : -e.motion.yrel) * scale;
         }
-        else if (m_captured && m_bindings.mouse_aim_direct && (Kernel::DirectLookLive() || Port::MenuActive()))
+        else if (captured && m_bindings.mouse_aim_direct && (Kernel::DirectLookLive() || Port::MenuActive()))
         {
             // Direct aim while the player's camera takes it (patches/mouse_aim.cpp); in menus
             // the motion is gathered and dropped there, so the menus see no stick.
             std::lock_guard lock(m_mutex);
             m_look_dx += e.motion.xrel, m_look_dy += e.motion.yrel;
         }
-        else if (m_captured) // stick mode, or the game reads the right stick for something else
+        else if (captured) // stick mode, or the game reads the right stick for something else
             m_mouse_dx += e.motion.xrel, m_mouse_dy += e.motion.yrel; // (knobs, antennas: a prompt)
         return;
+    }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (Port::PcSettings::IsOpen())
         {
@@ -599,12 +602,27 @@ Kernel::PadState HostInput::ReadKeyboardMouse(uint64_t now_ns)
         m_mouse_vy += (m_mouse_dy / dt - m_mouse_vy) * a;
     }
     m_mouse_dx = m_mouse_dy = 0;
-    if (!m_focused)
+    std::erase_if(m_script_holds, [&](const ScriptedHold& h) { return now_ns >= h.until_ns; });
+    if (!m_focused && m_script_holds.empty())
         return s;
-    // Which controls are held (mouse buttons only while the mouse is captured).
+    // Which controls are held (mouse buttons only while the mouse is captured), with the
+    // scripted holds (ScriptHold).
     bool held[size_t(Control::Count)] = {};
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    const SDL_MouseButtonFlags mouse = m_captured ? SDL_GetMouseState(nullptr, nullptr) : 0;
+    int key_count = 0;
+    const bool* device_keys = SDL_GetKeyboardState(&key_count);
+    std::array<bool, SDL_SCANCODE_COUNT> keys{};
+    SDL_MouseButtonFlags mouse = 0;
+    if (m_focused)
+    {
+        for (int k = 0; k < std::min(key_count, int(SDL_SCANCODE_COUNT)); k++)
+            keys[size_t(k)] = device_keys[k];
+        mouse = m_captured ? SDL_GetMouseState(nullptr, nullptr) : 0;
+    }
+    for (const ScriptedHold& h : m_script_holds)
+        if (h.mouse)
+            mouse |= SDL_BUTTON_MASK(h.code);
+        else if (h.code >= 0 && size_t(h.code) < keys.size())
+            keys[size_t(h.code)] = true;
     // Alt+Enter toggles borderless fullscreen (presenter.cpp): Enter held with Alt is not a press.
     const bool alt = keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT];
     // In menus the MenuBack inputs are B and nothing else (Escape is also Start by default).
@@ -641,7 +659,7 @@ Kernel::PadState HostInput::ReadKeyboardMouse(uint64_t now_ns)
     s.thumb_lx = ClampAxis(x * speed * 32767.0f);
     s.thumb_ly = ClampAxis(y * speed * 32767.0f);
     float rx = axis(Control::LookLeft, Control::LookRight), ry = axis(Control::LookDown, Control::LookUp);
-    if (m_captured)
+    if (m_captured || m_script_mouse)
     {
         const float full = kMouseFullDeflection / m_bindings.mouse_sensitivity;
         rx += m_mouse_vx / full;
@@ -689,6 +707,21 @@ void HostInput::ScriptPadButtons(uint16_t buttons)
 {
     m_script_buttons = buttons;
     m_script_until_ns = SDL_GetTicksNS() + 150'000'000ull;
+}
+
+void HostInput::ScriptHold(bool mouse, int code, double seconds)
+{
+    m_script_holds.push_back({mouse, code, SDL_GetTicksNS() + uint64_t(std::max(0.0, seconds) * 1e9)});
+    m_script_mouse |= mouse;
+}
+
+void HostInput::ScriptMouseMotion(float dx, float dy)
+{
+    m_script_mouse = true;
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.xrel = dx, e.motion.yrel = dy;
+    HandleEvent(e);
 }
 
 void HostInput::Update()

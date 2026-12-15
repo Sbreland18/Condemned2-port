@@ -1172,3 +1172,35 @@ before Photo Mode against a frame after, so the steam had moved before the freez
   non-zero frame times only on the frame Photo Mode starts (4-8 ms). Every later frame gets 0
   from every engine timer.
 
+## Milestone 23: keyboard and mouse checks
+
+**What it does.** Scripted runs can now hold a key or a mouse button and move the mouse:
+- `--host-key Hold:NAME:SECONDS@S` holds an SDL key name or `Mouse Left` / `Mouse Right` /
+  `Mouse Middle`.
+- `--host-key Move:DX:DY@S` moves the captured mouse by DX, DY counts.
+
+Both go through `bindings.ini` the way the real devices do (`HostInput::ScriptHold` /
+`ScriptMouseMotion`), and the window is treated as focused and captured. The checks below use
+them.
+
+**Verified** (`build\km1`: `walk168.txt` (the walk until 167 s, then host input), then host
+keys; times in the window's clock, recording `--record-input`):
+- **Block, both mouse buttons** (`Hold:Mouse Left:1.5`, `Hold:Mouse Right:1.5` @182): the title
+  gets `LT 255 RT 255` together, and the 182.8 s capture shows both fists raised in guard.
+- **Two quick clicks** (two 80 ms right clicks 0.2 s apart): two separate right-trigger presses
+  (`191.5554 ... 255` / `191.6286 ... 0` / `191.7524 ... 255` / `191.8280 ... 0`). The capture
+  shows a fist swing.
+- **Mouse aim** (`Move:400:0` @195): a direct-aim turn of 26.4 degrees (`M 198.5510 26.4000`).
+  The 196 s view is turned right.
+- **Mouse as the right stick while the look is stopped**: `Move:300:0` at 176.5 s fell during
+  the get-up scene. It reached the title as the right stick (`RX 32767`, then decaying), which
+  is what the antenna and knob prompts read.
+
+**Limits.**
+- The forensic wheel can't be reached from the start of Rock Bottom. Holding R (X) for 4 s
+  (`build\km2`) brings up no wheel, because the player has no tools yet; the mouse kept
+  turning the view.
+- The TV-antenna and knob prompts come later in the game.
+- Both are left for the owner. The bindings comment no longer says the wheel follows the mouse:
+  W A S D (the left stick) picks.
+

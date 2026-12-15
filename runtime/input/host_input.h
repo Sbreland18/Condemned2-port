@@ -45,6 +45,12 @@ public:
     // Scripted checks (--host-key Pad:NAME@S): a controller's buttons (XINPUT bits) held on
     // user 0 for 150 ms, as a real gamepad would hold them. Main thread.
     void ScriptPadButtons(uint16_t buttons);
+    // Scripted checks (--host-key Hold:NAME:SECONDS@S, Move:DX:DY@S): a key or mouse button
+    // (SDL_BUTTON_* when mouse) held for `seconds`, and relative mouse motion in counts, as the
+    // keyboard and a captured mouse would give them (focus and capture are taken as given, so a
+    // run in a window behind others behaves the same). Main thread.
+    void ScriptHold(bool mouse, int code, double seconds);
+    void ScriptMouseMotion(float dx, float dy);
 
     bool GetPad(uint32_t user, Kernel::PadState& out) override;
     bool PopKeystroke(uint32_t user, Kernel::Keystroke& out) override;
@@ -57,6 +63,14 @@ public:
 private:
     static constexpr uint32_t kUsers = 4;
     uint16_t m_script_buttons = 0;     // ScriptPadButtons
+    struct ScriptedHold
+    {
+        bool mouse = false;
+        int code = 0;
+        uint64_t until_ns = 0;
+    };
+    std::vector<ScriptedHold> m_script_holds; // ScriptHold
+    bool m_script_mouse = false;              // a scripted mouse: taken as captured from then on
     uint64_t m_script_until_ns = 0;
 
     struct Held // per user and virtual key: when it went down, when it last repeated

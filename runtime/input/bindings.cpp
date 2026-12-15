@@ -25,7 +25,7 @@ namespace
 
 # Gamepad buttons, with what each does in Condemned 2 (the game's manual)
 # A: action, answer prompts. B: flashlight. X: forensic tool (tap: last tool; hold, then pick
-# from the wheel with the left stick or the mouse). Y: health, ammo and stun-gun check.
+# from the wheel with the left stick: W A S D). Y: health, ammo and stun-gun check.
 # LB: sprint. RB: throw. Left stick click: hook (then attack). Right stick click: kick.
 # Back: objectives. D-pad up: stun gun; D-pad down: holster.
 A = E, Return
