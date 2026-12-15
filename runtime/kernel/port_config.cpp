@@ -233,8 +233,8 @@ FrameGeneration = off
 # Colours that are hard to tell apart with that deficiency are shifted towards ones that are not.
 ColorFilter = off
 
-# Subtitle text size: normal (the game's), large or extra_large. Shows from the next level or
-# checkpoint load.
+# Subtitle text size: normal (the game's), large (125%) or extra_large (150%). Shows from the
+# next subtitle.
 SubtitleSize = normal
 
 # Settings preset: auto (from the GPU, at every start: docs/phase5-notes.md "Graphics presets"),

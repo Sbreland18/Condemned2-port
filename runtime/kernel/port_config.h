@@ -205,9 +205,8 @@ namespace Port
         // towards ones they tell apart. graphics.ini ColorFilter; takes effect at once.
         enum class ColorFilter : unsigned char { Off, Protanopia, Deuteranopia, Tritanopia };
         ColorFilter color_filter = ColorFilter::Off;
-        // Subtitle text size: the HUD scene with larger subtitles (tools/xui_mod.py
-        // SUBTITLE_SCENES, patches/xui_center.cpp). graphics.ini SubtitleSize; the HUD is made
-        // when a level or checkpoint loads, so a change shows from the next load.
+        // Subtitle text size: the Scaleform HUD's subtitle clip scaled to 125% or 150%
+        // (patches/subtitle_size.cpp). graphics.ini SubtitleSize; shows from the next subtitle.
         enum class SubtitleSize : unsigned char { Normal, Large, ExtraLarge };
         SubtitleSize subtitle_size = SubtitleSize::Normal;
         // Settings preset (Phase 6 milestone 6), graphics.ini Preset. Choosing one (PC Settings >

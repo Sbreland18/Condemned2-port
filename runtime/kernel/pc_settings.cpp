@@ -195,7 +195,9 @@ namespace
                              {"Colour filter", "ColorFilter", Store::Graphics,
                               {{"Off", "off"}, {"Protanopia", "protanopia"}, {"Deuteranopia", "deuteranopia"}, {"Tritanopia", "tritanopia"}},
                               "Shifts colours that are hard to tell apart with a colour vision deficiency."},
-                             // Subtitle size is left out until Condemned 2 has its hook (docs/open-items.md).
+                             {"Subtitle size", "SubtitleSize", Store::Graphics,
+                              {{"Normal", "normal"}, {"Large", "large"}, {"Extra large", "extra_large"}},
+                              "The size of subtitle text. Shows from the next line."},
                              {"Photo Mode", "PhotoMode", Store::Graphics, kOnOff,
                               "F9, or Back + right stick click, freezes the game and frees the camera."},
                          }});

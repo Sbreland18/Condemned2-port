@@ -943,3 +943,38 @@ Builds: 0 warnings on `build\main` and `build\host`; ctest passes on both.
 
 **Limits.** Other draws made with window offset 0 between tiles are still placed by the
 logical-target rule (open item: the per-tile window offset).
+
+## Milestone 15: subtitle size (open item from Phase 4)
+
+**What it does.** `SubtitleSize` (graphics.ini, PC Settings > Effects > Accessibility) works
+again: Normal is the game's size, Large draws subtitles at 125% and Extra large at 150%. A change
+shows from the next line.
+
+**How** (`patches/subtitle_size.cpp`). Condemned 2 draws subtitles in its Scaleform HUD, not in
+XUI. The in-game movie's `player_hud.ShowSubtitle(sSubtitle, nDuration)` hands the text to a
+`Global.TextScroller` over the clip `_root.player.c_PlayerSyncHUD.subScroller.subtitles`
+(`initBars` sets `m_SyncRoot = _root.player.c_PlayerSyncHUD`). The engine calls it through
+`sub_82361680` (r3 the HUD object, r4 its GFxMovie), which builds
+`"_root.player.objPlayerEvents.ShowSubtitle"` and calls the movie's Invoke (vtable +60). The
+hook scales `subScroller` before each subtitle with the movie's own GetVariable (vtable +44) and
+SetVariable (vtable +40), the calls `sub_824259E8` / `sub_824259A0` make for
+`_global.g_bMonolithOptionsSubtitles`. The value is a 16-byte GFxValue: the type at +0 (3 a
+number; a Get asks for a conversion with 0x10 added, as the engine's 18 asks for a Boolean), the
+value at +8. The clip's origin is the middle of the first line (640, 575 on the 1280x720 stage),
+so it grows about the centre; it is raised by 50 stage pixels per 100% added, so three lines at
+150% stay on screen. Paths through the AS object's members (`objPlayerEvents.m_SyncRoot...`) do
+not resolve; the clip's own path does. When the game lays the clip out again (a new HUD movie at
+a level load, or a scale that is not the one given last), its position is read again first.
+
+**Verified** (RTX 5090, D3D12, 1728x720, subtitles turned on in Options > Controls, New Game on
+Normal): the log shows "Subtitle size: _root.player.c_PlayerSyncHUD.subScroller at (640.0,
+575.1), scale 100%" and "subtitles at 150% (graphics.ini SubtitleSize)" (`build\sub3_extra_large`,
+`build\sub3_large`). The intro's two- and three-line subtitles ("Right. Nevertheless, he
+resigned...", 213 s) are centred and whole at 125% and 150%. With Normal the hook writes nothing. Builds: 0 warnings on `build\main` and
+`build\host`; ctest passes on both.
+
+**Limits.** The game wraps lines at its own width before scaling, so a long line is wider on
+screen at 150% (it still fits the 16:9 frame: the clip is 545 stage pixels wide, 818 at
+150%). A change made in PC Settings reaches the hook at once (`SetConfigValue`), but was checked
+only through graphics.ini. Subtitles that scroll (more than three lines) scroll in the larger clip.
+
