@@ -23,4 +23,8 @@ namespace MenuPatches
     // patches/menu_mouse.cpp: a Global.PlaySound argument (a guest string) that is the menus'
     // routine reporting a menu (then not a sound): true when it was.
     bool MenuMouseMarker(uint32_t text, uint8_t* base);
+    // patches/mods_archive.cpp: the game opened its string table database_string\<folder>\
+    // Yeti.strdb (folder "English", "French", "Italian" or "Spanish"; "" for the table without a
+    // language folder). The multiplayer menu's " (offline)" label follows that language.
+    void SetStringLanguage(const char* folder);
 }

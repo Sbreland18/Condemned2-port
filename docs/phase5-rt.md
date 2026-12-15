@@ -1009,3 +1009,27 @@ moving)". Builds: 0 warnings on `build\main` and `build\host`; ctest passes on b
 
 **Limits.** Not yet tried by hand with a real controller (CLAUDE.md asks for that before it is
 relied on); it is off by default. Sprinting backwards or into a wall behaves as the game does.
+
+## Milestone 17: the " (offline)" label in the game's languages
+
+**What it does.** The Multiplayer menu's "System Link (offline)" label (Phase 3) is written in
+the language of the game's text: " (hors ligne)" with the French string table, " (sin conexión)"
+with the Spanish one, " (offline)" with the English and Italian ones (Italian uses the English
+word) and any other.
+
+**How.** The game opens one string table, `database_string\<language>\Yeti.strdb` (the four
+paths are at 0x8206C78C..0x8206C814; the disc's Layer01.Arch02 holds English, French, Italian and
+Spanish tables). The archive lookup hook (`patches/mods_archive.cpp`, `sub_821B3CF0`) notes the
+language folder of a string table that opened (`MenuPatches::SetStringLanguage`), and the text
+translator hook (`patches/multiplayer_menu.cpp`, `sub_821C3C58`) adds that language's suffix,
+in UTF-8 as the table's own text is (`don’t` is stored as E2 80 99).
+
+**Verified** (`build\spr1`): "Multiplayer menu: string table \"English\", System Link label \"
+(offline)\"" and "System Link labelled with \" (offline)\" (English string table)". Builds: 0
+warnings on `build\main` and `build\host`; ctest passes on both.
+
+**Limits.** The port's `XGetLanguage` reports English (as Xenia does for this title), so the game
+always opens the English table and only the English label shows; the other three are reached
+only if the game is told another language. That would need a language setting (a question for
+the owner).
+

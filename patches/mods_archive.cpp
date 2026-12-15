@@ -25,6 +25,7 @@
 // every archive and goes through the game's own loose-file stream.
 
 #include "log.h"
+#include "menu_patches.h"
 #include "vfs.h"
 
 #include <ppc_recomp_shared.h>
@@ -53,6 +54,27 @@ namespace
             text += c;
         }
         return text;
+    }
+
+    // The game's string table (sub_82179010 picks database_string\<language>\Yeti.strdb from
+    // XGetLanguage; the paths are at 0x8206C78C..0x8206C814): its language folder, for the
+    // labels the port adds (MenuPatches::SetStringLanguage).
+    void NoteStringTable(const std::string& path)
+    {
+        static const char kPrefix[] = "database_string\\";
+        static const char kName[] = "yeti.strdb";
+        std::string lower;
+        for (char c : path)
+            lower += char(c >= 'A' && c <= 'Z' ? c + 32 : c);
+        const size_t at = lower.find(kPrefix);
+        if (at == std::string::npos || lower.size() < sizeof(kName) - 1 ||
+            lower.compare(lower.size() - (sizeof(kName) - 1), sizeof(kName) - 1, kName) != 0)
+            return;
+        const size_t start = at + sizeof(kPrefix) - 1, end = lower.size() - (sizeof(kName) - 1);
+        std::string folder = end > start ? path.substr(start, end - start) : std::string();
+        while (!folder.empty() && (folder.back() == '\\' || folder.back() == '/'))
+            folder.pop_back();
+        MenuPatches::SetStringLanguage(folder.c_str());
     }
 }
 
@@ -93,4 +115,6 @@ PPC_FUNC(sub_821B3CF0)
         }
     }
     __imp__sub_821B3CF0(ctx, base);
+    if (path_address != 0 && ctx.r3.u32 != 0)
+        NoteStringTable(ReadGuestString(base, path_address, 260));
 }

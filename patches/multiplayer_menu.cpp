@@ -38,7 +38,9 @@
 //        lbz r11,0(r6) / cmplwi cr6,r11,35 / bne / lwz r4,44(r10) / addi r3,r6,1 / mtctr r9 /
 //        bctrl / mr r4,r3 / mr r5,r30 / mr r3,r31 / bl 0x82115938
 //    "#IDS_XBOX_LIVE" (row 1) and "#IDS_SYSTEM_LINK" are both answered with the game's own
-//    System Link text plus " (offline)", in every language. "#IDS_SYSTEM_LINK" is also the
+//    System Link text plus " (offline)" in the language of the string table the game opened
+//    (patches/mods_archive.cpp: database_string\<language>\Yeti.strdb; French " (hors ligne)",
+//    Spanish " (sin conexión)", Italian and English " (offline)", UTF-8 as the table is). "#IDS_SYSTEM_LINK" is also the
 //    lobby's and the match settings' network label, which then read the same; the Xbox LIVE
 //    texts elsewhere use other keys.
 
@@ -56,6 +58,9 @@ extern "C" void __imp__sub_821C3C58(PPCContext& ctx, uint8_t* base);
 
 namespace
 {
+    // The string table's language folder (MenuPatches::SetStringLanguage); English until known.
+    std::atomic<const char*> g_suffix{" (offline)"};
+    std::atomic<const char*> g_language{"English"};
     bool Enabled()
     {
         static const bool on = Port::Config::Get().system_link_offline;
@@ -164,7 +169,7 @@ PPC_FUNC(sub_821C3C58)
 {
     static const char kLive[] = "#IDS_XBOX_LIVE";
     static const char kLink[] = "#IDS_SYSTEM_LINK";
-    static const char kSuffix[] = " (offline)";
+    const char* suffix = g_suffix.load();
     const uint32_t out = ctx.r4.u32, size = ctx.r5.u32, key = ctx.r6.u32;
     // The pause menu's Achievements row (patches/pause_menu.cpp): translate the game's own key
     // instead, written into the output buffer as below.
@@ -218,11 +223,38 @@ PPC_FUNC(sub_821C3C58)
     }
     __imp__sub_821C3C58(ctx, base);
     uint32_t n = ctx.r3.u32;
-    for (uint32_t i = 0; i + 1 < sizeof(kSuffix) && n + 1 < size; i++)
-        PPC_STORE_U8(out + n++, uint8_t(kSuffix[i]));
+    for (uint32_t i = 0; suffix[i] != 0 && n + 1 < size; i++)
+        PPC_STORE_U8(out + n++, uint8_t(suffix[i]));
     PPC_STORE_U8(out + n, 0);
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true))
-        LOG_PATCH(INFO, "Multiplayer menu: System Link labelled with \"%s\"", kSuffix);
+        LOG_PATCH(INFO, "Multiplayer menu: System Link labelled with \"%s\" (%s string table)", suffix, g_language.load());
     ctx.r3.u64 = n;
+}
+
+void MenuPatches::SetStringLanguage(const char* folder)
+{
+    // The label in each language the game has a string table for; anything else is English.
+    static constexpr struct
+    {
+        const char* folder;
+        const char* suffix;
+    } kLabels[] = {{"English", " (offline)"}, {"French", " (hors ligne)"}, {"Italian", " (offline)"},
+                   {"Spanish", " (sin conexi\xC3\xB3n)"}};
+    auto SameText = [](const char* a, const char* b) {
+        for (; *a != 0 && *b != 0; a++, b++)
+            if ((*a | 0x20) != (*b | 0x20))
+                return false;
+        return *a == *b;
+    };
+    const char* suffix = " (offline)";
+    const char* language = "English";
+    for (const auto& l : kLabels)
+        if (SameText(folder, l.folder))
+            suffix = l.suffix, language = l.folder;
+    g_suffix = suffix;
+    g_language = language;
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+        LOG_PATCH(INFO, "Multiplayer menu: string table \"%s\", System Link label \"%s\"", folder, suffix);
 }
