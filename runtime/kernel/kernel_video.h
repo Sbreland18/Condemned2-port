@@ -93,7 +93,9 @@ namespace Video
     // shader parameters from a parameter block: these are the blocks, world space.
     struct SceneLight
     {
-        enum class Type : uint8_t { Point, SpotProjector, CubeProjector, SpotProjector2, Directional };
+        // DirectionalProjector: transform rows 0, 1 and 3 map a world point to (u, v, w), each in
+        // [0, 1] inside the lit box; the light travels along row 3 (w grows away from it).
+        enum class Type : uint8_t { Point, SpotProjector, CubeProjector, SpotProjector2, Directional, DirectionalProjector };
         Type type = Type::Point;
         float position[3] = {};  // world (not for Directional)
         float inv_radius = 0.0f; // fInvLightRadius (not for Directional)

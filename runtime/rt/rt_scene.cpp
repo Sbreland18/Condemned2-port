@@ -83,6 +83,21 @@ float SpotMask(uint i, float3 p)
     return 1.0 - smoothstep(0.35, 0.5, length(uv - 0.5));
 }
 
+// Directional projectors (type 5): rows 0, 1 and 3 map a point to (u, v, w), each in [0, 1]
+// inside the lit box, soft at its sides; the light travels along row 3. 0 outside.
+float BoxMask(uint i, float3 p, out float3 dir)
+{
+    const float4 r0 = asfloat(g_DrawStarts.Load4(i * 80u + 32u));
+    const float4 r1 = asfloat(g_DrawStarts.Load4(i * 80u + 48u));
+    const float4 r3 = asfloat(g_DrawStarts.Load4(i * 80u + 64u));
+    dir = normalize(r3.xyz);
+    const float3 uvw = float3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r3.xyz, p) + r3.w);
+    if (any(uvw < 0.0) || any(uvw > 1.0))
+        return 0.0;
+    const float2 edge = min(uvw.xy, 1.0 - uvw.xy);
+    return smoothstep(0.0, 0.05, min(edge.x, edge.y));
+}
+
 bool Visible(float3 from, float3 to)
 {
     RayDesc ray;
@@ -102,6 +117,15 @@ float3 Lights(float3 p, float3 n, float3 dir, float hit_t)
     for (uint i = 0; i < g_DrawCount; i++)
     {
         const Light l = LoadLight(i);
+        if (l.type == 5)
+        {
+            float3 to_light;
+            const float mask = BoxMask(i, p, to_light);
+            const float ndotl = -dot(n, to_light);
+            if (mask > 0.0 && ndotl > 0.0 && Visible(p + n * 0.05, p - to_light * 100000.0))
+                rgb += l.colour * ndotl * mask;
+            continue;
+        }
         if (l.type == 4 || l.inv_radius <= 0.0)
             continue; // directional: not yet
         // A dot at the light, if it is in front of what the ray hit.
@@ -1449,12 +1473,38 @@ float SpotMask(uint i, float3 p)
     const float2 uv = float2(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w) / w;
     return 1.0 - smoothstep(0.35, 0.5, length(uv - 0.5));
 }
+// As the lights debug view's: a directional projector lights a box (u, v, w in [0, 1]), soft
+// at its sides; the light travels along row 3.
+float BoxMask(uint i, float3 p, out float3 dir)
+{
+    const uint at = (g_TableInfo.w + i * 20u) * 4u;
+    const float4 r0 = asfloat(g_Table.Load4(at + 32u)), r1 = asfloat(g_Table.Load4(at + 48u)), r3 = asfloat(g_Table.Load4(at + 64u));
+    dir = normalize(r3.xyz);
+    const float3 uvw = float3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r3.xyz, p) + r3.w);
+    if (any(uvw < 0.0) || any(uvw > 1.0))
+        return 0.0;
+    const float2 edge = min(uvw.xy, 1.0 - uvw.xy);
+    return smoothstep(0.0, 0.05, min(edge.x, edge.y));
+}
 // Light i at p (normal n), unshadowed; its luminance in weight.
 float3 LightAt(uint i, float3 p, float3 n, out float weight, out float3 to)
 {
     weight = 0.0;
     to = 0.0;
     const Light l = LoadLight(i);
+    if (l.type == 5)
+    {
+        // Far along the light's way back (the shadow ray stops 12 units short of `to`).
+        float3 dir;
+        const float mask = BoxMask(i, p, dir);
+        const float ndotl = -dot(n, dir);
+        if (mask <= 0.0 || ndotl <= 0.0)
+            return 0.0;
+        to = -dir * 100000.0;
+        const float3 light = max(l.colour, 0.0) * (ndotl * mask);
+        weight = dot(light, float3(0.299, 0.587, 0.114));
+        return light;
+    }
     if (l.type == 4 || l.inv_radius <= 0.0)
         return 0.0; // directional: as the lights view, not yet
     to = l.position - p;
@@ -1974,7 +2024,8 @@ Rhi::Texture* RtScene::OnSceneCaptured(const CapturedScene& scene)
         LOG_RT(INFO, "Ray tracing: frame %llu, BLAS of %u triangles from %zu draws, TLAS of 1 instance, %zu lights",
                static_cast<unsigned long long>(scene.frame), scene.vertex_count / 3, scene.draws.size(),
                scene.lights.size());
-        static const char* const kTypes[] = {"point", "spot projector", "cube projector", "spot projector 2", "directional"};
+        static const char* const kTypes[] = {"point", "spot projector", "cube projector", "spot projector 2", "directional",
+                                             "directional projector"};
         for (const Video::SceneLight& l : scene.lights)
             if (l.type == Video::SceneLight::Type::Directional)
                 LOG_RT(INFO, "  directional: direction (%.3f, %.3f, %.3f), colour (%.3f, %.3f, %.3f)", l.direction[0],

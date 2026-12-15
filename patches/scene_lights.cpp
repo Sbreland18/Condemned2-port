@@ -29,13 +29,13 @@
 //                               +76 + 4i inverse radius (i = 0..2)
 //     8214D2BC addi r26,r25,76 / 8214D380 addi r29,r25,40 / 8214D408 addi r4,r29,-36 (colour)
 //
-// Each light is recorded once per frame for the renderer (Video::AddSceneLight). The directional
-// projector is counted but not recorded: its direction is inside the object-to-texture matrix and
-// no frame seen so far uses it (logged once if one does).
+// Each light is recorded once per frame for the renderer (Video::AddSceneLight), the directional
+// projector as its three texture rows (NoteDirectionalProjector).
 #include "kernel_video.h"
 #include "log.h"
 #include <ppc_recomp_shared.h>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <unordered_set>
@@ -144,6 +144,36 @@ namespace
         Video::AddSceneLight(frame, light);
     }
 
+    // +4 the 3 x 4 world-to-texture rows (u, v, w; mode 1, world geometry, copies them
+    // unchanged), +52 colour. Rock Bottom's (mode 1): u = x / 12000 + 1.07, v = -z / 17000 + 0.74,
+    // w = -y / 8000 + 0.71, colour (0.18, 0.22, 0.24): moonlight from above over the flooded
+    // street. Recorded as rows 0, 1 and 3 of the transform (as a spot projector's u, v, w).
+    void NoteDirectionalProjector(const uint8_t* base, uint32_t block, uint32_t mode)
+    {
+        if (block == 0)
+            return;
+        uint64_t frame;
+        (void)mode; // the rows are the world's for every mode (modes 0 and 2 multiply them by the object's)
+        if (!FirstThisFrame(base, block, 64, 5, frame))
+            return;
+        Video::SceneLight light;
+        light.type = Type::DirectionalProjector;
+        const int rows[3] = {0, 1, 3};
+        double length2 = 0.0;
+        for (int r = 0; r < 3; ++r)
+            for (int i = 0; i < 4; ++i)
+                light.transform[rows[r] * 4 + i] = ReadFloat(base, block + 4 + 16 * r + 4 * i);
+        for (int i = 0; i < 3; ++i)
+        {
+            light.colour[i] = ReadFloat(base, block + 52 + 4 * i);
+            length2 += double(light.transform[12 + i]) * light.transform[12 + i];
+        }
+        if (length2 > 0.0)
+            for (int i = 0; i < 3; ++i)
+                light.direction[i] = float(light.transform[12 + i] / std::sqrt(length2));
+        Video::AddSceneLight(frame, light);
+    }
+
     void NoteFill(const uint8_t* base, uint32_t block)
     {
         if (block == 0)
@@ -195,10 +225,18 @@ PPC_FUNC(sub_8214CBC0)
 {
     if (ctx.r8.u32 != 0)
     {
-        uint64_t frame;
-        FirstThisFrame(base, ctx.r8.u32, 64, 5, frame);
+        NoteDirectionalProjector(base, ctx.r8.u32, ctx.r3.u32);
         if (!g_projector_logged.exchange(true))
-            LOG_PATCH(INFO, "Scene lights: a directional projector light (sub_8214CBC0) is in use; counted, not traced");
+        {
+            float m[12], colour[3];
+            for (int i = 0; i < 12; ++i)
+                m[i] = ReadFloat(base, ctx.r8.u32 + 4 + 4 * i);
+            for (int i = 0; i < 3; ++i)
+                colour[i] = ReadFloat(base, ctx.r8.u32 + 52 + 4 * i);
+            LOG_PATCH(INFO, "Scene lights: a directional projector light (sub_8214CBC0, mode %u) is in use: "
+                      "[%g %g %g %g | %g %g %g %g | %g %g %g %g], colour (%g, %g, %g)", ctx.r3.u32, m[0], m[1], m[2], m[3],
+                      m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], colour[0], colour[1], colour[2]);
+        }
     }
     __imp__sub_8214CBC0(ctx, base);
 }

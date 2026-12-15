@@ -1118,3 +1118,42 @@ languages.
 - The port's own pages (PC Settings, achievement pop-up and list, overlay) stay English.
 - The voices were not checked: test runs are muted.
 
+## Milestone 21: the directional projector light
+
+**What it does.** Rock Bottom's directional projector light is now part of the ray-traced
+scene. `RtGi` and `--rt-view lights` light it as light from above inside its box, and they
+trace its shadows. Until now the light was only counted.
+
+**How.**
+- The light's callback is `sub_8214CBC0`. It copies 12 words from the block at r8 + 4 into its
+  stack (`8214CBD8 addi r11,r31,4 / li r10,12`). For modes 0 and 2 it multiplies them by the
+  object's matrix (`bl 0x8214BCC8`). Mode 1, world geometry, takes them unchanged.
+- It then stores the 4 x 4 at `k_mDirectional_ObjectToTex` (0x82926F74:
+  `lis r11,-32110 / addi r30,r11,28532`). The colour comes from r8 + 52 (`8214CCA8`).
+- So the block holds the world-to-texture rows. The log shows Rock Bottom's:
+  - u = x / 12000 + 1.07
+  - v = -z / 17000 + 0.74
+  - w = -y / 8000 + 0.71
+  - colour (0.18, 0.22, 0.24)
+  This is a moonlight box over the street, falling down y. A second projector, colour 1 with
+  u + 0.5, shows on the first frames.
+- The light is recorded as type `DirectionalProjector`, with the rows as transform rows 0, 1
+  and 3, the same places a spot projector's u, v and w use.
+- The shaders' `BoxMask` lights points with u, v and w in [0, 1], soft over the last 5% of u
+  and v. The light travels along w's row.
+- The GI picks it like any other light. Its shadow ray goes 100000 units back along the light.
+
+**Verified.**
+- `build\proj_view2`: `--rt-view lights` at 170.2 s, when the frame has only the two
+  projectors (`Scene lights, frame 28897: ... 2 directional projector`). The ground and the
+  tops are lit, with shadows under the awning and the railing posts, fading toward the box's
+  edge.
+- RtGi on vs off at 172 / 190 / 208 s: mean luminance 18.6 / 24.9 / 27.0 vs 18.3 / 25.0 / 27.1.
+  The indirect light stays subtle.
+- Both builds have 0 warnings. ctest passes on both.
+
+**Limits.**
+- The projected texture (the engine's cookie) is not sampled. The light is the colour, even
+  inside the box, as for spot projectors.
+- Plain directional lights (`sub_8214BEC8`) are still not lit: none has been seen.
+
