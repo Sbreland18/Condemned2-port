@@ -64,6 +64,15 @@
   ol.steps { counter-reset: s; list-style: none; padding: 0; }
   ol.steps li { counter-increment: s; padding: 10px 0 10px 56px; position: relative; border-bottom: 1px solid var(--line); }
   ol.steps li::before { content: "0" counter(s); position: absolute; left: 0; top: 6px; font: 700 28px var(--display); color: var(--dim); }
+  .exhibits { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 24px 0 8px; }
+  .exhibit { border: 1px solid var(--line); border-top: 4px solid var(--rust); background: var(--bg1); padding: 14px 16px; }
+  .exhibit .tag { font: 12px var(--mono); color: var(--amber); letter-spacing: 1px; }
+  .exhibit .name { font: 700 20px var(--display); letter-spacing: 1px; text-transform: uppercase; }
+  .exhibit p { margin: 6px 0 0; font-size: 14px; color: var(--dim); }
+  .head { display: flex; gap: 24px; align-items: center; }
+  .head img { width: 96px; height: 96px; flex: none; }
+  @media (max-width: 560px) { .head img { display: none; } }
+  .sumslink { font: 13px var(--mono); }
   footer { margin-top: 48px; font-size: 13px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
   .badge { display: inline-block; border: 1px solid var(--line); padding: 4px 10px; font: 12px var(--mono); color: var(--dim); text-decoration: none; }
   .toggle { background: transparent; border: 1px solid var(--line); color: var(--dim); font: 12px var(--mono); padding: 4px 10px; cursor: pointer; }
@@ -71,10 +80,24 @@
 </head>
 <body>
 <main>
-  <div class="kicker">Serial Crime Unit // Case file // Installation</div>
-  <h1>Condemned 2</h1>
+  <div class="head">
+    <img src="favicon.svg" alt="">
+    <div>
+      <div class="kicker">Serial Crime Unit // Case file // Installation</div>
+      <h1>Condemned 2</h1>
+    </div>
+  </div>
   <p class="dim">A native x86-64 PC port, built on your PC from your own Xbox 360 copy, with ray and path tracing,
     HDR10, modern upscalers and an unlocked frame rate.</p>
+
+  <div class="exhibits" aria-label="What the port adds">
+    <div class="exhibit"><div class="tag">Exhibit A</div><div class="name">Display</div>
+      <p>Unlocked frame rate, ultrawide and 16:10, HDR10, DLSS / FSR / XeSS and frame generation.</p></div>
+    <div class="exhibit"><div class="tag">Exhibit B</div><div class="name">Ray tracing</div>
+      <p>Traced shadows, reflections, ambient occlusion and global illumination, up to path tracing. All optional.</p></div>
+    <div class="exhibit"><div class="tag">Exhibit C</div><div class="name">Made for PC</div>
+      <p>Keyboard and mouse, a PC Settings menu inside the game, Photo Mode, achievements and a mods folder.</p></div>
+  </div>
 
   <div class="notice" role="note">
     <strong>BRING YOUR OWN COPY. NO GAME FILES INCLUDED.</strong><br>
@@ -84,6 +107,7 @@
   </div>
 
   <h2>Download the launcher</h2>
+  <p>Version <span id="version">1.0.0</span>.</p>
   <div class="channels" role="group" aria-label="Release channel">
     <button type="button" data-channel="stable" aria-pressed="true">Stable</button>
     <button type="button" data-channel="nightly" aria-pressed="false">Nightly</button>
@@ -102,7 +126,8 @@
   <p class="dim" id="os-note"></p>
 
   <h2>Check the download</h2>
-  <p>Compare the file's SHA-256 with the published list for this channel:</p>
+  <p>Compare the file's SHA-256 with the published list for this channel
+    (<a class="sumslink" id="sums-link" href="stable/SHA256SUMS">SHA256SUMS</a>):</p>
   <pre id="sums">Loading SHA256SUMS...</pre>
   <p class="dim">On Windows: <code>Get-FileHash .\Condemned2Launcher.exe -Algorithm SHA256</code> in PowerShell.
     On Linux: <code>sha256sum -c SHA256SUMS</code>.</p>
@@ -114,6 +139,17 @@
     If yours quarantines it, restore it once you have checked the hash, or build the launcher from source.</p>
   <p class="dim">It needs no administrator rights. <em>Install</em> puts it in your user's
     <code>%LOCALAPPDATA%</code> with Start Menu and Desktop shortcuts; <em>Run Portable</em> keeps everything beside the exe.</p>
+
+  <h2>Linux and Steam Deck</h2>
+  <p>The launcher and the port build on Linux, but the full game has not been tested on Linux or a Steam Deck yet.
+    DLSS, FSR, XeSS and frame generation are Windows-only for now.</p>
+  <p>The AppImage's window needs <code>libxkbcommon-x11</code>, which most desktops have. If it does not start and says it
+    is missing, install it from your distribution's packages:</p>
+  <pre>Debian / Ubuntu:  sudo apt install libxkbcommon-x11-0
+Fedora:           sudo dnf install libxkbcommon-x11
+Arch / SteamOS:   sudo pacman -S libxkbcommon-x11</pre>
+  <p class="dim">Then <code>chmod +x Condemned2Launcher-x86_64.AppImage</code> and run it. On a Steam Deck, use Desktop Mode
+    for the build.</p>
 
   <h2>What happens next</h2>
   <ol class="steps">
@@ -146,12 +182,18 @@
     document.getElementById("dl-windows").href = CHANNELS[channel].exe;
     document.getElementById("dl-linux").href = CHANNELS[channel].appimage;
     document.getElementById("channel-note").textContent = CHANNELS[channel].note;
+    document.getElementById("sums-link").href = channel + "/SHA256SUMS";
+    const links = ["dl-windows", "dl-linux"].map(id => document.getElementById(id));
+    // A channel with no published list has no files: its download links are off.
+    const enable = on => links.forEach(a => { a.setAttribute("aria-disabled", !on); a.tabIndex = on ? 0 : -1; });
+    const current = () => document.querySelector('.channels button[aria-pressed="true"]').dataset.channel === channel;
+    enable(true);
     const sums = document.getElementById("sums");
     sums.textContent = "Loading SHA256SUMS...";
     fetch(channel + "/SHA256SUMS", { cache: "no-store" })
       .then(r => r.ok ? r.text() : Promise.reject(r.status))
-      .then(t => { sums.textContent = t.trim(); })
-      .catch(() => { sums.textContent = "No " + channel + " release has been published here yet."; });
+      .then(t => { if (current()) sums.textContent = t.trim(); })
+      .catch(() => { if (!current()) return; enable(false); sums.textContent = "No " + channel + " release has been published here yet."; });
   }
   document.querySelectorAll(".channels button").forEach(b => b.addEventListener("click", () => pick(b.dataset.channel)));
 

@@ -118,6 +118,20 @@ The owner asked for the 1.0.0 files for a GitHub release.
   (git-ignored). The `.exe` line was checked with `sha256sum -c`.
 - **Release text:** `docs/release-notes-v1.0.0.md`.
 
+## Download page on GitHub Pages (2026-12-18)
+
+The owner asked for a github.io page like The Royalty Box's.
+- **Source:** `launcher/web/`. It gained the badge, three feature cards, the version, a link to
+  `SHA256SUMS` and a Linux section. A channel without a published `SHA256SUMS` now turns its
+  download links off.
+- **Site:** branch `gh-pages` holds only `index.html`, `favicon.svg`, `.nojekyll` and
+  `stable/SHA256SUMS` (v1.0.0). For a new release, update the version in the page and copy both the
+  page and the new `SHA256SUMS` to that branch.
+- **Verified** on a local server (`build/site`), at 1200 px and 375 px: the stable hashes load,
+  Nightly says nothing is published and its links are off, and there is no sideways scrolling.
+- **Owner's steps:** make the repository public (its Releases links need that, and so does Pages on
+  a free plan), then Settings > Pages > Deploy from a branch > `gh-pages`, `/ (root)`.
+
 ## Release v0.1.0 (2026-12-14)
 
 The owner approved the tag v0.1.0 and the appimagetool download.
